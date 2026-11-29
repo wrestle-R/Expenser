@@ -5,6 +5,13 @@ package com.rdp.expenser.lite
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -53,58 +60,188 @@ internal fun Ledger.balance(method: String, rows: List<JSONObject>): Double {
 }
 
 @Composable
-internal fun HomePage(ledger: Ledger, revision: Long, go: (String) -> Unit,
-    log: (JSONObject) -> Unit) {
+internal fun HomePage(ledger: Ledger, revision: Long, go: (String) -> Unit, log: (JSONObject) -> Unit) {
     val rows = remember(revision, ledger) { ledger.transactions }
     val workflows = remember(revision, ledger) { ledger.data.list(ledger.owner, "workflows") }
-    val events = remember(revision, ledger) { ledger.data.list(ledger.owner, "events") }
-    val alerts = remember(revision, ledger) { ledger.data.list(ledger.owner, "alerts") }
     val balances = remember(revision, ledger) { ledger.methods.associateWith { ledger.balance(it, rows) } }
     val hidden = ledger.setting("privacy").optBoolean("hidden")
-    val pending = rows.count { it.text("reviewStatus") == "needs_category" }
-    PageBody {
-        Panel(contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text("Total balance", Modifier.weight(1f).clickable { go("Balances") }, style = MaterialTheme.typography.titleMedium)
-                IconButton(onClick = { ledger.setting("privacy", json("hidden" to !hidden)) }) {
-                    Icon(if (hidden) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
-                        if (hidden) "Show balances" else "Hide balances")
+    val online = onlineStatus()
+    val colors = expoColors
+    Column(Modifier.fillMaxSize()) {
+        ExpoHeader("Expenser", small = true) {
+            PrivacyAction(ledger, hidden)
+            StatusDot(if (online) colors.success else colors.muted, 6)
+            ExpoText(if (online) "Online" else "Offline", 12, colors.muted)
+        }
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())
+            .padding(horizontal = 20.dp).padding(top = 4.dp, bottom = 28.dp)) {
+            val firstName = ledger.profile.text("name").trim().substringBefore(' ')
+            ExpoText(if (firstName.isEmpty()) "Hey." else "Hey, $firstName.", 24, weight = FontWeight.Bold)
+            ExpoText(if (online) "Your money, at a glance."
+                else "Saved on this device. Changes sync when you’re back online.",
+                color = colors.muted, modifier = Modifier.padding(top = 4.dp, bottom = 24.dp))
+
+            ScheduledReminders(ledger, revision)
+            ExpoCard(padding = PaddingValues(20.dp)) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.Top) {
+                    Column(Modifier.weight(1f)) {
+                        ExpoText("Total Balance", color = colors.muted, weight = FontWeight.Medium)
+                        ExpoText(ledgerAmount(balances.values.sum(), hidden), 36, weight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(top = 4.dp))
+                    }
+                    ExpoButton("Add", { go("Add transaction") }, icon = "add")
+                }
+                ExpoText("Across ${balances.size} payment method" + if (balances.size == 1) "" else "s",
+                    12, colors.muted, modifier = Modifier.padding(top = 8.dp))
+            }
+            Spacer(Modifier.height(16.dp))
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                val columns = if (maxWidth >= 292.dp && LocalDensity.current.fontScale < 1.5f) 2 else 1
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    for (group in balances.entries.chunked(columns)) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            for ((method, balance) in group) {
+                                ExpoCard(Modifier.weight(1f), radius = 12, onClick = { go("Balances") }) {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        PaymentGlyph(method, 18, 8)
+                                        ExpoText(paymentName(method), weight = FontWeight.Medium)
+                                    }
+                                    Spacer(Modifier.height(12.dp))
+                                    ExpoText(ledgerAmount(balance, hidden), 20, weight = FontWeight.Bold)
+                                }
+                            }
+                        }
+                    }
                 }
             }
-            Text(if (hidden) "••••••" else money(balances.values.sum()),
-                style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.SemiBold)
-            for ((method, balance) in balances) {
-                Row(Modifier.fillMaxWidth().heightIn(min = 40.dp).clickable { go("Balances") },
-                    verticalAlignment = Alignment.CenterVertically) {
-                    Muted(paymentName(method))
-                    Spacer(Modifier.weight(1f))
-                    Text(if (hidden) "••••" else money(balance))
+            if (workflows.isNotEmpty()) {
+                Spacer(Modifier.height(24.dp))
+                HomeSectionLabel("Quick Actions") { go("Workflows") }
+                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    for (workflow in workflows.take(5)) {
+                        val ink = if (workflow.text("type") == "income") colors.success else colors.error
+                        ExpoCard(Modifier.width(160.dp), radius = 12, onClick = { log(workflow) }) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                ExpoIcon("flash", 16, ink)
+                                ExpoText(workflow.text("name"), weight = FontWeight.SemiBold, lines = 1)
+                            }
+                            ExpoText(workflow.text("description"), 12, colors.muted, lines = 1,
+                                modifier = Modifier.padding(top = 4.dp))
+                            if (workflow.number("amount") > 0.0) ExpoText(signedAmount(workflow, hidden), 16, ink,
+                                FontWeight.SemiBold, Modifier.padding(top = 8.dp))
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(24.dp))
+            HomeSectionLabel("Recent Transactions") { go("Transactions") }
+            ExpoCard(padding = PaddingValues(0.dp)) {
+                if (rows.isEmpty()) {
+                    Column(Modifier.fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                        ExpoText("No transactions yet.", color = colors.muted)
+                        Spacer(Modifier.height(12.dp))
+                        ExpoButton("Add your first transaction", { go("Add transaction") })
+                    }
+                }
+                rows.take(5).forEachIndexed { index, row ->
+                    if (index > 0) HorizontalDivider(color = colors.border)
+                    LedgerTransaction(row, hidden, compact = true, modifier = Modifier.padding(16.dp))
                 }
             }
         }
-        if (pending > 0 || alerts.any { it.text("status") == "pending" }) {
-            Panel {
-                Heading("Needs your attention")
-                if (pending > 0) SettingsLink("Categorize $pending imported " +
-                    if (pending == 1) "transaction" else "transactions", { go("Needs category") })
-                if (alerts.any { it.text("status") == "pending" }) SettingsLink("Review reported bank balance", { go("Balances") })
+    }
+}
+
+internal fun ledgerAmount(value: Double, hidden: Boolean) = if (hidden) "₹••••••" else money(value)
+private fun signedAmount(row: JSONObject, hidden: Boolean) =
+    (if (row.text("type") == "income") "+" else "-") + ledgerAmount(row.number("amount"), hidden)
+
+@Composable
+internal fun PrivacyAction(ledger: Ledger, hidden: Boolean) {
+    ExpoIconButton(if (hidden) "eye-off" else "eye", if (hidden) "Show balances" else "Hide balances",
+        { ledger.setting("privacy", json("hidden" to !hidden)) })
+}
+
+@Composable
+internal fun PaymentGlyph(method: String, size: Int, padding: Int) {
+    val tint = expoColors.payment(method)
+    Box(Modifier.background(tint.copy(alpha = expoColors.accentAlpha), RoundedCornerShape(8.dp)).padding(padding.dp)) {
+        ExpoIcon(paymentIcons[method] ?: "card", size, tint)
+    }
+}
+
+@Composable
+private fun HomeSectionLabel(title: String, onViewAll: () -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        ExpoText(title, 18, weight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+        ExpoText("View All", color = expoColors.primary, modifier = Modifier.clickable(onClick = onViewAll))
+    }
+}
+
+@Composable
+private fun LedgerTransaction(row: JSONObject, hidden: Boolean, compact: Boolean, modifier: Modifier = Modifier) {
+    val colors = expoColors
+    val income = row.text("type") == "income"
+    val ink = if (income) colors.success else colors.error
+    val pending = row.text("reviewStatus") == "needs_category"
+    val date = row.day()?.format(java.time.format.DateTimeFormatter.ofPattern("d MMM", java.util.Locale.ENGLISH))
+    val metadata = listOfNotNull(paymentName(row.text("paymentMethod")), date.takeUnless { it.isNullOrBlank() },
+        "Choose category".takeIf { pending && compact }).joinToString(" · ")
+    Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.background(ink.copy(alpha = colors.accentAlpha), RoundedCornerShape(if (compact) 8.dp else 10.dp))
+            .padding(if (compact) 8.dp else 10.dp)) {
+            ExpoIcon(if (income) "trending-up" else "trending-down", if (compact) 16 else 20, ink)
+        }
+        Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+            ExpoText(row.label(), if (compact) 14 else 15, weight = if (compact) FontWeight.Medium else FontWeight.SemiBold, lines = 1)
+            ExpoText(metadata, 12, colors.muted)
+            if (!compact && pending) ExpoText("Choose category", 11, colors.warning, FontWeight.SemiBold)
+            if (!compact && row.text("exchangeExpenseId").isNotEmpty()) ExpoText("Offsets linked expense", 11, colors.bank)
+        }
+        Column(horizontalAlignment = Alignment.End) {
+            ExpoText(signedAmount(row, hidden), if (compact) 14 else 16, ink,
+                if (compact) FontWeight.SemiBold else FontWeight.Bold)
+            if (!compact && row.number("splitAmount") > 0) {
+                ExpoText("Split: ${ledgerAmount(row.number("splitAmount"), hidden)}", 11, colors.splitwise)
             }
         }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically) {
-            Heading("Recent transactions")
-            TextButton(onClick = { go("Transactions") }) { Text("View all") }
+        if (!compact) {
+            Spacer(Modifier.width(8.dp))
+            ExpoIcon("chevron-forward", 18, colors.muted)
         }
-        if (rows.isEmpty()) Panel { Muted("Your transactions will appear here.") }
-        rows.take(5).forEach { row -> TransactionRow(row, hidden) { go("Transactions") } }
-        if (events.isNotEmpty()) {
-            Heading("Today's scheduled entries")
-            events.forEach { event -> Panel { Heading(event.text("name")); Muted(event.text("status").titleCase()) } }
-        }
-        if (workflows.isNotEmpty()) {
-            Heading("Quick workflows")
-            workflows.take(3).forEach { row ->
-                TextButton(onClick = { log(row) }) { Text(row.text("name")) }
+    }
+}
+
+@Composable
+private fun ScheduledReminders(ledger: Ledger, revision: Long) {
+    val events = remember(ledger, revision) { ledger.data.list(ledger.owner, "events") }.filter { event ->
+        runCatching { LocalDate.now(java.time.ZoneId.of(event.text("timeZone"))).toString() == event.text("localDate") }.getOrDefault(false)
+    }
+    if (events.isEmpty()) return
+    ExpoCard(Modifier.padding(bottom = 16.dp)) {
+        ExpoText("Today’s scheduled workflows", 16, weight = FontWeight.SemiBold)
+        for (event in events) {
+            Spacer(Modifier.height(12.dp))
+            HorizontalDivider(color = expoColors.border)
+            ExpoText(event.text("name") + " · " + ledgerAmount(event.number("amount"), ledger.setting("privacy").optBoolean("hidden")),
+                weight = FontWeight.SemiBold, modifier = Modifier.padding(top = 12.dp))
+            val zone = event.text("timeZone")
+            val time = runCatching { java.time.Instant.parse(event.text("scheduledAt")).atZone(java.time.ZoneId.of(zone))
+                .format(java.time.format.DateTimeFormatter.ofPattern("HH:mm")) }.getOrDefault("")
+            val status = when (event.text("status")) {
+                "skipped" -> "Skipped today"
+                "recorded" -> "Recorded"
+                else -> "Will record automatically"
+            }
+            ExpoText(listOf(time, zone, status).filter(String::isNotBlank).joinToString(" · "), 12, expoColors.muted)
+            if (event.text("status") != "skipped") {
+                ExpoText("Not today", color = expoColors.primary, weight = FontWeight.SemiBold,
+                    modifier = Modifier.clickable {
+                        ledger.action("events", event.copy().put("status", "skipped"), json(
+                            "workflowId" to event.text("workflowId"), "localDate" to event.text("localDate"), "action" to "skip"))
+                    }.padding(vertical = 10.dp))
             }
         }
     }

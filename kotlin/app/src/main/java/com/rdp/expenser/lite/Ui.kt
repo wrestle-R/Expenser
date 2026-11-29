@@ -2,15 +2,13 @@
 
 package com.rdp.expenser.lite
 
-import android.Manifest
 import android.content.Intent
 import androidx.activity.compose.BackHandler
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
@@ -22,6 +20,10 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
@@ -35,7 +37,6 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.text.NumberFormat
 import java.time.*
-import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 private val supportedTabs = listOf("Home", "Transactions", "Workflows", "Analysis", "Profile")
@@ -90,12 +91,12 @@ internal class Ledger(val activity: MainActivity, val owner: String) {
     }
 
     fun save(table: String, source: JSONObject, existing: JSONObject? = null,
-        patch: JSONObject = source) {
+        patch: JSONObject = source, reviewId: String? = null) {
         val id = existing?.text("_id")?.ifBlank { null } ?: requestId()
         val verb = if (existing == null) "POST" else "PUT"
         val body = patch.copy()
         if (existing == null && table in listOf("workflows", "transactions")) body.put("clientRequestId", id)
-        data.edit(owner, table, id, verb, body, source)
+        data.edit(owner, table, id, verb, body, source, reviewId)
         changed()
     }
 
@@ -371,6 +372,33 @@ private fun AuthPage(page: String, ledger: Ledger, go: (String) -> Unit, local: 
     var showPassword by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
     val creating = page == "Create account"
+    val focus = LocalFocusManager.current
+    fun submit() {
+        if (busy) return
+        if ('@' !in email || password.length < 6 || creating && name.isBlank()) {
+            error = "Enter a valid email, a password of at least six characters, and your name if creating an account."
+        } else {
+            busy = true
+            error = ""
+            scope.launch {
+                try {
+                    val authenticated = withContext(Dispatchers.IO) {
+                        ledger.app.remote.password(email.trim(), password, name.trim().takeIf { creating })
+                    }
+                    if (authenticated) signedIn() else {
+                        feedback("Check your email to confirm your account.")
+                        go("Sign in")
+                    }
+                } catch (e: HttpFailure) {
+                    error = if (e.status >= 500) "Sign-in is temporarily unavailable." else e.message.orEmpty()
+                } catch (_: java.io.IOException) {
+                    error = "Connect to the internet to sign in."
+                } finally {
+                    busy = false
+                }
+            }
+        }
+    }
     PageBody {
         Spacer(Modifier.height(24.dp))
         Icon(Icons.Outlined.AccountBalanceWallet, null, Modifier.size(36.dp))
@@ -383,45 +411,26 @@ private fun AuthPage(page: String, ledger: Ledger, go: (String) -> Unit, local: 
             TextButton(onClick = local, modifier = Modifier.fillMaxWidth()) { Text("Continue on this device") }
         } else {
             Muted(if (creating) "Start with email and password." else "Sign in to sync your transactions across devices.")
-            if (creating) Field("Name", name) { name = it }
+            if (creating) OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Name") },
+                modifier = Modifier.fillMaxWidth(), singleLine = true,
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+                keyboardActions = KeyboardActions(onNext = { focus.moveFocus(FocusDirection.Next) }))
             OutlinedTextField(value = email, onValueChange = { email = it }, label = { Text("Email") },
                 modifier = Modifier.fillMaxWidth(), singleLine = true,
-                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Email))
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email, imeAction = ImeAction.Next),
+                keyboardActions = KeyboardActions(onNext = { focus.moveFocus(FocusDirection.Next) }))
             OutlinedTextField(value = password, onValueChange = { password = it }, label = { Text("Password") },
                 modifier = Modifier.fillMaxWidth(), singleLine = true,
                 supportingText = if (creating) ({ Text("At least 6 characters") }) else null,
-                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Password),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
+                keyboardActions = KeyboardActions(onDone = { submit() }),
                 visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
                 trailingIcon = { IconButton(onClick = { showPassword = !showPassword }) {
                     Icon(if (showPassword) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
                         if (showPassword) "Hide password" else "Show password")
                 } })
             if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error)
-            Action(if (busy) "Please wait" else if (creating) "Create account" else "Sign in", !busy) {
-                if ('@' !in email || password.length < 6 || creating && name.isBlank()) {
-                    error = "Enter a valid email, a password of at least six characters, and your name if creating an account."
-                } else {
-                    busy = true
-                    error = ""
-                    scope.launch {
-                        try {
-                            val authenticated = withContext(Dispatchers.IO) {
-                                ledger.app.remote.password(email.trim(), password, name.trim().takeIf { creating })
-                            }
-                            if (authenticated) signedIn() else {
-                                feedback("Check your email to confirm your account.")
-                                go("Sign in")
-                            }
-                        } catch (e: HttpFailure) {
-                            error = if (e.status >= 500) "Sign-in is temporarily unavailable." else e.message.orEmpty()
-                        } catch (_: java.io.IOException) {
-                            error = "Connect to the internet to sign in."
-                        } finally {
-                            busy = false
-                        }
-                    }
-                }
-            }
+            Action(if (busy) "Please wait" else if (creating) "Create account" else "Sign in", !busy, ::submit)
             if (!creating) OutlinedButton(onClick = {
                 scope.launch {
                     runCatching {

@@ -82,6 +82,7 @@ internal class AppUpdater(private val app: ExpenserApp) {
             "ready" -> "Ready to install · ${candidate.version}"
             "downloading" -> "Download in progress"
             "retry" -> "Download interrupted"
+            "paused" -> "Download paused"
             else -> "Version ${candidate.version} available"
         }
     }
@@ -133,7 +134,9 @@ internal class AppUpdater(private val app: ExpenserApp) {
         WorkManager.getInstance(app).enqueueUniqueWork(UPDATE_WORK, ExistingWorkPolicy.KEEP, request)
     }
 
-    fun pause() {
+    fun pause(candidate: NativeRelease) {
+        val savedProgress = status()?.takeIf { it.optInt("code") == candidate.code }?.optInt("progress") ?: 0
+        updateStatus(candidate, if (savedProgress > 0 || hasPartial(candidate)) "paused" else "available", savedProgress)
         WorkManager.getInstance(app).cancelUniqueWork(UPDATE_WORK)
     }
 
@@ -264,11 +267,13 @@ class UpdateDownloadWorker(context: Context, params: WorkerParameters) : Corouti
         val candidate = NativeRelease.read(JSONObject(value))
         try {
             updater.updateStatus(candidate, "downloading")
-            updater.download(candidate, { updater.updateStatus(candidate, "downloading", it) }, { isStopped })
-            updater.updateStatus(candidate, "ready", 100)
+            updater.download(candidate, { progress ->
+                if (!isStopped) updater.updateStatus(candidate, "downloading", progress)
+            }, { isStopped })
+            if (!isStopped) updater.updateStatus(candidate, "ready", 100)
             Result.success()
         } catch (e: IOException) {
-            updater.updateStatus(candidate, "retry", message = e.message.orEmpty())
+            if (!isStopped) updater.updateStatus(candidate, "retry", message = e.message.orEmpty())
             Result.failure()
         }
     }

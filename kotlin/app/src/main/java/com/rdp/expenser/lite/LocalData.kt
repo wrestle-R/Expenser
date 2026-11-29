@@ -121,6 +121,7 @@ internal class LocalData(context: Context) : SQLiteOpenHelper(context, "expenser
             val old = get(owner, "sms", id) ?: return@transaction
             if (old.optBoolean("done")) return@transaction
             if (review != null) write(db, owner, "reviews", id, review.put("_id", id))
+            else erase(db, owner, "reviews", id)
             if (transaction != null) {
                 val transactionId = transaction.getString("_id")
                 val current = get(owner, "transactions", transactionId)
@@ -136,6 +137,12 @@ internal class LocalData(context: Context) : SQLiteOpenHelper(context, "expenser
             write(db, owner, "sms", id, json("_id" to id, "done" to true))
         }
 
+    fun retryMessage(owner: String, id: String) = transaction { db ->
+        val review = get(owner, "reviews", id) ?: return@transaction
+        val message = review.optJSONObject("envelope") ?: return@transaction
+        write(db, owner, "sms", id, message)
+    }
+
     fun markNotified(owner: String, id: String) = transaction { db ->
         erase(db, owner, "notifications", id)
         write(db, owner, "notified", id, JSONObject())
@@ -144,10 +151,12 @@ internal class LocalData(context: Context) : SQLiteOpenHelper(context, "expenser
     fun remoteId(owner: String, bucket: String, id: String): String =
         get(owner, "ids", "$bucket/$id")?.text("remote") ?: id
 
-    fun edit(owner: String, bucket: String, id: String, verb: String, body: JSONObject, optimistic: JSONObject?) =
+    fun edit(owner: String, bucket: String, id: String, verb: String, body: JSONObject, optimistic: JSONObject?,
+        reviewId: String? = null) =
         transaction { db ->
             if (optimistic == null) erase(db, owner, bucket, id)
             else write(db, owner, bucket, id, optimistic.copy().put("_id", id))
+            if (reviewId != null) erase(db, owner, "reviews", reviewId)
             if (owner == DEVICE_OWNER) return@transaction
             queue(db, owner, bucket, id, verb, body)
         }

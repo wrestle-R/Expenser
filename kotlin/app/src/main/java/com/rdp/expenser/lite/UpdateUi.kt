@@ -24,6 +24,8 @@ internal fun UpdatePrompt(activity: MainActivity, revision: Long, onPage: Boolea
     var notified by remember { mutableStateOf(0) }
     val candidate = remember(revision) { updater.release()?.takeIf(updater::shouldPrompt) }
     val notes = remember(revision) { updater.notes() }
+    val work by remember(updater) { updater.work() }.collectAsState(initial = emptyList())
+    val downloadActive = work.any { !it.state.isFinished }
     LaunchedEffect(Unit) {
         delay(2000)
         withContext(Dispatchers.IO) { runCatching { updater.check(false) } }
@@ -39,7 +41,7 @@ internal fun UpdatePrompt(activity: MainActivity, revision: Long, onPage: Boolea
                 }
             },
             confirmButton = { Action("Done") { updater.markNotesRead(notes) } })
-    } else if (candidate != null && !onPage && candidate.code != notified) {
+    } else if (candidate != null && !onPage && !downloadActive && candidate.code != notified) {
         val close = {
             notified = candidate.code
             updater.remindLater(candidate)
@@ -115,17 +117,18 @@ internal fun UpdatePage(activity: MainActivity, revision: Long) {
                 "downloading" -> "Downloading update"
                 "ready" -> "Ready to install"
                 "retry" -> "Download interrupted"
+                "paused" -> "Download paused"
                 else -> "Update available"
             })
             Muted("Expenser ${release.version} · ${"%.1f".format(release.bytes / 1048576.0)} MB")
             if (state == "queued") {
                 Muted("Download will start when a connection is available.")
                 LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                TextButton(onClick = updater::pause) { Text("Cancel queued download") }
+                TextButton(onClick = { updater.pause(release) }) { Text("Cancel queued download") }
             } else if (state == "downloading") {
                 Muted("$progress% downloaded. You can keep using Expenser.")
                 LinearProgressIndicator(progress = { progress / 100f }, modifier = Modifier.fillMaxWidth(), drawStopIndicator = {})
-                TextButton(onClick = updater::pause) { Text("Pause download") }
+                TextButton(onClick = { updater.pause(release) }) { Text("Pause download") }
             } else if (state == "ready") {
                 val needsPermission = !canInstall
                 Muted(if (needsPermission) "Allow installs from Expenser in Android settings to continue."
@@ -147,6 +150,7 @@ internal fun UpdatePage(activity: MainActivity, revision: Long) {
                     }
                 }
             } else {
+                if (state == "paused" && progress > 0) Muted("$progress% saved on this device.")
                 if (state == "retry") Text(status?.text("message").orEmpty().ifBlank { "Download the update again when connected." },
                     color = MaterialTheme.colorScheme.error)
                 val label = when {

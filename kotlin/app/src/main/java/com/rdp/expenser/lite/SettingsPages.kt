@@ -209,11 +209,19 @@ internal fun ReviewPage(ledger: Ledger, revision: Long, add: (JSONObject) -> Uni
             Muted("Messages that need manual attention will appear here.")
         }
         for (row in reviews) Panel {
+            val id = row.text("_id")
+            val retrying = ledger.data.get(ledger.owner, "sms", id)?.optBoolean("done") == false
             Heading(row.text("summary").take(160).ifBlank { "Bank message" })
             Muted(row.text("message"))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = { add(row) }) { Text("Add transaction") }
-                TextButton(onClick = { discard = row }) { Text("Dismiss") }
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = { add(row) }, enabled = !retrying) { Text("Add transaction") }
+                if (row.has("envelope") && smsEnabled(ledger.app, ledger.owner)) {
+                    TextButton(onClick = {
+                        ledger.data.retryMessage(ledger.owner, id)
+                        SyncWorker.enqueue(ledger.app)
+                    }, enabled = !retrying) { Text(if (retrying) "Waiting to retry" else "Retry parsing") }
+                }
+                TextButton(onClick = { discard = row }, enabled = !retrying) { Text("Dismiss") }
             }
         }
     }

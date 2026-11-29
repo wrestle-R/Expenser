@@ -115,7 +115,7 @@ internal class Remote(private val data: LocalData) {
         do {
             val response = api(owner, "transactions?limit=250" +
                 if (cursor.isEmpty()) "" else "&cursor=${Uri.encode(cursor)}")
-            addAll(response.optJSONArray("transactions").objects())
+            addAll(response.getJSONArray("transactions").objects())
             cursor = response.text("nextCursor")
             if (cursor.isNotBlank() && !cursors.add(cursor)) throw IOException("Repeated history page")
         } while (cursor.isNotBlank())

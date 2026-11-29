@@ -9,7 +9,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.*
@@ -22,8 +22,6 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.semantics.semantics
 import org.json.JSONObject
 import java.time.LocalDate
 import java.time.YearMonth
@@ -139,7 +137,7 @@ internal fun TransactionPage(ledger: Ledger, revision: Long, reviewFilter: Boole
     val rows = remember(revision, ledger) { ledger.transactions }
     val hidden = ledger.setting("privacy").optBoolean("hidden")
     var query by rememberSaveable { mutableStateOf("") }
-    var filter by rememberSaveable { mutableStateOf(if (reviewFilter) "Needs category" else "All") }
+    var filter by rememberSaveable(reviewFilter) { mutableStateOf(if (reviewFilter) "Needs category" else "All") }
     var payment by rememberSaveable { mutableStateOf("All accounts") }
     var month by rememberSaveable { mutableStateOf("All dates") }
     val filtered = remember(rows, query, filter, payment, month) {
@@ -155,7 +153,11 @@ internal fun TransactionPage(ledger: Ledger, revision: Long, reviewFilter: Boole
         LazyColumn(Modifier.widthIn(max = 600.dp).fillMaxSize().padding(horizontal = 18.dp),
             contentPadding = PaddingValues(top = 0.dp, bottom = 90.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             item {
-                Field("Search transactions", query) { query = it }
+                OutlinedTextField(value = query, onValueChange = { query = it }, label = { Text("Search transactions") },
+                    singleLine = true, modifier = Modifier.fillMaxWidth(),
+                    trailingIcon = if (query.isNotBlank()) ({
+                        IconButton(onClick = { query = "" }) { Icon(Icons.Outlined.Close, "Clear search") }
+                    }) else null)
                 ChoiceChips("", filter, listOf("All", "Expense", "Income", "Needs category")) { filter = it }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Box(Modifier.weight(1f)) {
@@ -184,7 +186,11 @@ internal fun WorkflowPage(ledger: Ledger, revision: Long, go: (String) -> Unit,
             Heading("Today's schedule")
             for (event in events) Panel {
                 Heading(event.text("name"))
-                Muted(event.text("scheduledAt").take(16).replace('T', ' ') + " · " + event.text("status").titleCase())
+                val localTime = runCatching {
+                    java.time.Instant.parse(event.text("scheduledAt")).atZone(java.time.ZoneId.of(event.text("timeZone")))
+                        .format(java.time.format.DateTimeFormatter.ofLocalizedTime(java.time.format.FormatStyle.SHORT))
+                }.getOrDefault("")
+                Muted(listOf(localTime, event.text("status").titleCase()).filter(String::isNotBlank).joinToString(" · "))
                 if (event.text("status") != "skipped") TextButton(onClick = { skip = event }) { Text("Skip today") }
             }
         }

@@ -229,7 +229,7 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
             "events" to "workflows/events", "alerts" to "bank-imports/reconcile"
         )) {
             retrieve {
-                val rows = remote.api(owner, path).optJSONArray(bucket).objects()
+                val rows = remote.api(owner, path).getJSONArray(bucket).objects()
                 if (bucket == "events") rows.forEach { it.put("_id", "${it.text("workflowId")}/${it.text("localDate")}") }
                 data.replace(owner, bucket, rows)
             }
@@ -262,7 +262,10 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
             }
             "review_event", "unparsed" -> {
                 val review = result.optJSONObject("event")?.copy() ?: json("summary" to result.text("reason"))
-                review.put("message", message.text("message")).put("capturedAt", message.text("capturedAt"))
+                review.put("message", message.text("message"))
+                    .put("capturedAt", message.text("capturedAt"))
+                    .put("sourceKey", message.text("sourceKey"))
+                    .put("envelope", message)
                 data.finishSms(owner, id, review, null, false)
             }
             else -> error("Unrecognized parser result")
@@ -284,11 +287,14 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
                 continue
             }
             val hidden = data.get(owner, "settings", "privacy")?.optBoolean("hidden") == true
+            val suffix = row.text("importedAccountSuffix").takeIf { it.isNotBlank() }?.let { " · Bank •••• $it" }.orEmpty()
+            val occurred = runCatching { Instant.parse(row.text("date")).toEpochMilli() }.getOrDefault(System.currentTimeMillis())
             val notification = NotificationCompat.Builder(app, "imports")
                 .setSmallIcon(android.R.drawable.ic_dialog_email)
                 .setContentTitle("Expense added")
                 .setContentText(if (hidden) "Add a category to finish reviewing it." else
-                    "${money(row.number("amount"))} · ${row.label()}")
+                    "${money(row.number("amount"))} · ${row.label()}$suffix")
+                .setWhen(occurred).setShowWhen(true)
                 .setVisibility(NotificationCompat.VISIBILITY_PRIVATE).setAutoCancel(true).setOnlyAlertOnce(true)
                 .setContentIntent(action).addAction(0, "Add a category", action).build()
             manager.notify(id, 10, notification)

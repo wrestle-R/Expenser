@@ -12,10 +12,9 @@ import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.border
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.selection.toggleable
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
 import androidx.compose.material.icons.Icons
@@ -24,12 +23,14 @@ import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.Dispatchers
@@ -38,71 +39,262 @@ import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 
+private val tabOptions = linkedMapOf(
+    "Transactions" to "card-outline", "Workflows" to "flash-outline",
+    "Analysis" to "pie-chart-outline", "Empty" to "remove-circle-outline"
+)
+
+internal fun Ledger.tabSlots(): List<String> {
+    val setting = setting("tabs")
+    val slots = setting.optJSONArray("slots").strings().filter(tabOptions::containsKey)
+    val legacy = setting.optJSONArray("items").strings().filter(tabOptions::containsKey)
+    return (if (slots.isNotEmpty()) slots else if (setting.has("items")) legacy
+        else listOf("Transactions", "Analysis")).take(3).let { it + List(3 - it.size) { "Empty" } }
+}
+
 @Composable
-internal fun ProfilePage(ledger: Ledger, revision: Long, go: (String) -> Unit, mode: String,
-    selectTheme: (String) -> Unit, signOut: () -> Unit) {
+internal fun ExpoPaymentOption(method: String, selected: Boolean, compact: Boolean = false, onClick: () -> Unit) {
+    val colors = expoColors
+    val tint = colors.payment(method)
+    val background = tint.copy(alpha = colors.accentAlpha)
+    val shape = RoundedCornerShape(if (compact) 10.dp else 12.dp)
+    Row(Modifier.fillMaxWidth().clip(shape)
+        .background(if (selected) background else Color.Transparent)
+        .border(1.dp, if (selected) tint else colors.border, shape)
+        .clickable(role = Role.Button, onClick = onClick)
+        .semantics { this.selected = selected }
+        .padding(if (compact) 10.dp else 14.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Box(Modifier.background(background, RoundedCornerShape(8.dp)).padding(if (compact) 6.dp else 8.dp)) {
+            ExpoIcon(paymentIcons.getValue(method), if (compact) 18 else 20, tint)
+        }
+        ExpoText(paymentName(method), if (compact) 14 else 16, weight = FontWeight.Medium, modifier = Modifier.weight(1f))
+        if (selected) ExpoIcon("checkmark-circle", 20, tint)
+    }
+}
+
+@Composable
+internal fun ProfilePage(ledger: Ledger, revision: Long, go: (String) -> Unit, isDark: Boolean,
+    selectTheme: (String) -> Unit, signOut: () -> Unit, feedback: (String) -> Unit) {
+    val profile = remember(ledger, revision) { ledger.profile }
+    val selected = remember(ledger, revision) { ledger.methods }
+    val slots = remember(ledger, revision) { ledger.tabSlots() }
+    val colors = expoColors
+    val online = onlineStatus()
+    var confirm by remember { mutableStateOf(false) }
+    Column {
+        ExpoHeader("Profile") {
+            ExpoIconButton("refresh-outline", "Refresh", { if (ledger.cloud) SyncWorker.enqueue(ledger.app) })
+            StatusDot(if (online) colors.success else colors.error, 12)
+        }
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            ExpoCard(radius = 14, padding = PaddingValues(14.dp), onClick = { go("Your profile") }) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    val name = profile.text("name").ifBlank { "User" }
+                    Box(Modifier.size(48.dp).background(colors.primary, RoundedCornerShape(16.dp)),
+                        contentAlignment = Alignment.Center) {
+                        ExpoText(name.take(1).uppercase(), 20, colors.foreground, FontWeight.Bold)
+                    }
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        ExpoText(name, 17, weight = FontWeight.Bold)
+                        val email = profile.text("email").ifBlank {
+                            ledger.app.remote.session()?.optJSONObject("user")?.text("email").orEmpty()
+                        }
+                        if (email.isNotBlank()) ExpoText(email, 12, colors.muted, lines = 1)
+                        ExpoText(when {
+                            !ledger.cloud -> "Saved on this device"
+                            online -> "Synced"
+                            else -> "Offline · uploads automatically"
+                        }, 11, if (online) colors.success else colors.warning, modifier = Modifier.padding(top = 2.dp))
+                    }
+                }
+            }
+            ExpoCard(radius = 14, padding = PaddingValues(14.dp)) {
+                ExpoText("Payment methods", 16, weight = FontWeight.SemiBold, modifier = Modifier.padding(bottom = 10.dp))
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    paymentMethods.forEach { method ->
+                        ExpoPaymentOption(method, method in selected, compact = true) {
+                            val changed = if (method in selected) selected - method else selected + method
+                            if (changed.isNotEmpty()) ledger.profile(json("paymentMethods" to JSONArray(changed)))
+                        }
+                    }
+                }
+                ExpoText("Keep at least one payment method enabled.", 12, colors.muted, modifier = Modifier.padding(top = 10.dp))
+            }
+            ExpoCard(padding = PaddingValues(20.dp)) {
+                ExpoText("Appearance", 18, weight = FontWeight.SemiBold, modifier = Modifier.padding(bottom = 12.dp))
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Box(Modifier.background(colors.secondary, RoundedCornerShape(8.dp)).padding(8.dp)) {
+                        ExpoIcon(if (isDark) "moon" else "sunny", 18, colors.text)
+                    }
+                    ExpoText("Dark Mode", weight = FontWeight.Medium, modifier = Modifier.weight(1f))
+                    ExpoSwitch("Dark Mode", isDark) { selectTheme(if (it) "Dark" else "Light") }
+                }
+            }
+            ExpoCard(padding = PaddingValues(20.dp)) {
+                ExpoText("Bottom Bar", 18, weight = FontWeight.SemiBold)
+                ExpoText("Home and Profile stay fixed. Choose the three middle slots.", color = colors.muted,
+                    modifier = Modifier.padding(top = 6.dp, bottom = 14.dp))
+                slots.forEachIndexed { index, value ->
+                    ExpoText("Slot ${index + 1}", 12, colors.muted, FontWeight.SemiBold,
+                        modifier = Modifier.padding(top = if (index == 0) 0.dp else 14.dp, bottom = 8.dp))
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        tabOptions.forEach { (option, icon) ->
+                            val active = option == value
+                            ExpoButton(option, {
+                                val changed = slots.toMutableList().apply { set(index, option) }
+                                ledger.setting("tabs", json("slots" to JSONArray(changed)))
+                            }, icon = icon, radius = 99, size = 12, vertical = 8, horizontal = 12,
+                                tint = if (active) colors.primary else colors.secondary,
+                                foreground = if (active) colors.foreground else colors.text)
+                        }
+                    }
+                }
+            }
+            ProfileSmsCard(ledger, revision, go, feedback)
+            ProfileLink("Add recent transactions widget", icon = "grid-outline") {
+                val manager = AppWidgetManager.getInstance(ledger.activity)
+                if (!manager.isRequestPinAppWidgetSupported ||
+                    !manager.requestPinAppWidget(ComponentName(ledger.activity, TransactionsWidget::class.java), null, null)) {
+                    feedback("Add Recent transactions from your launcher’s widget picker.")
+                }
+            }
+            ExpoCard(padding = PaddingValues(horizontal = 16.dp)) {
+                val updateStatus = remember(revision) { ledger.app.updater.summary().ifBlank { "Version ${BuildConfig.VERSION_NAME}" } }
+                ProfileLink("App updates", icon = "cloud-download-outline", detail = updateStatus) { go("App updates") }
+                HorizontalDivider(color = colors.border)
+                ProfileLink("Balances") { go("Balances") }
+                HorizontalDivider(color = colors.border)
+                ProfileLink("Categories") { go("Categories") }
+            }
+            if (ledger.cloud) {
+                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                    .border(1.dp, colors.error, RoundedCornerShape(12.dp)).clickable(role = Role.Button) { confirm = true }
+                    .padding(vertical = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    ExpoIcon("log-out-outline", 20, colors.error)
+                    ExpoText("Sign Out", 16, colors.error, FontWeight.SemiBold)
+                }
+            } else ExpoButton("Sign in to an account", { go("Sign in") }, Modifier.fillMaxWidth())
+            Spacer(Modifier.height(18.dp))
+        }
+    }
+    if (confirm) Confirm("Sign Out", "Are you sure you want to sign out of Expenser?",
+        "Sign Out", { confirm = false }, signOut)
+}
+
+@Composable
+internal fun ExpoSwitch(label: String, checked: Boolean, enabled: Boolean = true, change: (Boolean) -> Unit) {
+    val colors = expoColors
+    Switch(checked, change, modifier = Modifier.semantics { contentDescription = label }, enabled = enabled,
+        colors = SwitchDefaults.colors(checkedThumbColor = colors.card, checkedTrackColor = colors.primary,
+            uncheckedThumbColor = colors.card, uncheckedTrackColor = colors.border, uncheckedBorderColor = colors.border))
+}
+
+@Composable
+private fun ProfileLink(label: String, count: Int = 0, icon: String? = null, detail: String? = null, action: () -> Unit) {
+    val colors = expoColors
+    Row(Modifier.fillMaxWidth().heightIn(min = 44.dp).clickable(role = Role.Button, onClick = action).padding(vertical = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (icon != null) ExpoIcon(icon, 17, colors.primary)
+        Column(Modifier.weight(1f)) {
+            ExpoText(label, weight = FontWeight.Medium)
+            if (detail != null) ExpoText(detail, 12, colors.muted)
+        }
+        if (count > 0) ExpoText(count.toString(), color = colors.muted)
+        ExpoIcon("chevron-forward", 15, colors.muted)
+    }
+}
+
+@Composable
+private fun ProfileSmsCard(ledger: Ledger, revision: Long, go: (String) -> Unit, feedback: (String) -> Unit) {
+    val colors = expoColors
+    val scope = rememberCoroutineScope()
+    val enabled = remember(ledger, revision) { smsEnabled(ledger.app, ledger.owner) }
+    val reviews = remember(ledger, revision) { ledger.data.list(ledger.owner, "reviews").size }
+    val queued = remember(ledger, revision) { ledger.data.list(ledger.owner, "sms").count { !it.optBoolean("done") } }
+    val pending = remember(ledger, revision) { ledger.transactions.count { it.text("reviewStatus") == "needs_category" } }
+    var scanning by remember { mutableStateOf(false) }
+    var permissionRevision by remember { mutableIntStateOf(0) }
+    DisposableEffect(ledger.activity) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) permissionRevision++
+        }
+        ledger.activity.lifecycle.addObserver(observer)
+        onDispose { ledger.activity.lifecycle.removeObserver(observer) }
+    }
+    val listenerAllowed = remember(permissionRevision) {
+        androidx.core.app.NotificationManagerCompat.getEnabledListenerPackages(ledger.activity).contains(ledger.activity.packageName)
+    }
+    val reminders = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { SyncWorker.enqueue(ledger.app) }
+    val incoming = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+        if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(ledger.activity,
+                Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            reminders.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+    fun scan() {
+        scope.launch {
+            scanning = true
+            val result = runCatching { withContext(Dispatchers.IO) { importInbox(ledger.activity, 7) } }
+            scanning = false
+            feedback(result.fold({ "$it messages queued for checking" }, { "Could not scan SMS. Please try again." }))
+        }
+    }
+    val inbox = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+        if (it) scan() else feedback("Allow SMS access to scan recent messages.")
+    }
+    ExpoCard(padding = PaddingValues(horizontal = 16.dp)) {
+        Row(Modifier.heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            ExpoText("Bank SMS import", 16, weight = FontWeight.Bold, modifier = Modifier.weight(1f))
+            ExpoSwitch("SMS import", enabled, ledger.cloud) {
+                setSmsEnabled(ledger.app, ledger.owner, it)
+                if (it) incoming.launch(Manifest.permission.RECEIVE_SMS)
+            }
+        }
+        if (!listenerAllowed) ExpoText("Notification access is off.", 13, colors.muted)
+        if (queued > 0) ExpoText("$queued waiting", 13, colors.muted)
+        Box(Modifier.fillMaxWidth().heightIn(min = 44.dp).clickable(enabled && !scanning, role = Role.Button) {
+            if (ContextCompat.checkSelfPermission(ledger.activity, Manifest.permission.READ_SMS) == PackageManager.PERMISSION_GRANTED) scan()
+            else inbox.launch(Manifest.permission.READ_SMS)
+        }, contentAlignment = Alignment.CenterStart) {
+            ExpoText(if (scanning) "Scanning…" else "Scan past 7 days",
+                color = colors.primary.copy(alpha = if (enabled) 1f else .5f), weight = FontWeight.SemiBold)
+        }
+        HorizontalDivider(color = colors.border)
+        ProfileLink("Review messages", reviews) { go("SMS review") }
+        if (pending > 0) {
+            HorizontalDivider(color = colors.border)
+            ProfileLink("Categorize transactions", pending) { go("Needs category") }
+        }
+        if (!listenerAllowed) {
+            HorizontalDivider(color = colors.border)
+            ProfileLink("Notification access") { ledger.activity.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }
+        }
+        if (enabled) {
+            HorizontalDivider(color = colors.border)
+            ProfileLink("SMS permissions and history") { go("Bank SMS import") }
+        }
+    }
+}
+
+@Composable
+internal fun AccountPage(ledger: Ledger, revision: Long) {
     val profile = remember(ledger, revision) { ledger.profile }
     var name by rememberSaveable { mutableStateOf<String?>(null) }
     var occupation by rememberSaveable { mutableStateOf<String?>(null) }
-    var methods by rememberSaveable { mutableStateOf<String?>(null) }
-    var confirm by remember { mutableStateOf(false) }
     PageBody {
-        val updateStatus = remember(revision) { ledger.app.updater.summary().ifBlank { "Version ${BuildConfig.VERSION_NAME}" } }
-        Panel { SettingsLink("App updates", go, updateStatus) }
-        Panel {
-            Heading("Your profile")
-            val account = ledger.app.remote.session()?.optJSONObject("user")?.text("email").orEmpty()
-            Muted(account.ifBlank { "Data saved on this device" })
-            Field("Name", name ?: profile.text("name")) { name = it }
-            Field("Occupation", occupation ?: profile.text("occupation")) { occupation = it }
-            Action("Save profile", name != null || occupation != null) {
-                ledger.profile(json("name" to (name ?: profile.text("name")).trim().take(120),
-                    "occupation" to (occupation ?: profile.text("occupation")).trim().take(120),
-                    "onboarded" to true))
-                name = null
-                occupation = null
-            }
+        Field("Name", name ?: profile.text("name")) { name = it }
+        Field("Occupation", occupation ?: profile.text("occupation")) { occupation = it }
+        Action("Save profile", name != null || occupation != null) {
+            ledger.profile(json("name" to (name ?: profile.text("name")).trim().take(120),
+                "occupation" to (occupation ?: profile.text("occupation")).trim().take(120), "onboarded" to true))
+            name = null
+            occupation = null
         }
-        Panel {
-            Heading("Payment methods")
-            val selected = methods?.split(",") ?: ledger.methods
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                paymentMethods.forEach { key ->
-                    FilterChip(key in selected, onClick = {
-                        val changed = if (key in selected) selected - key else selected + key
-                        if (changed.isNotEmpty()) methods = changed.joinToString(",")
-                    }, label = { Text(paymentName(key)) }, leadingIcon = if (key in selected) ({
-                        Icon(Icons.Outlined.Check, contentDescription = null, Modifier.size(16.dp))
-                    }) else null)
-                }
-            }
-            if (methods != null) Action("Save payment methods") {
-                ledger.profile(json("paymentMethods" to JSONArray(selected)))
-                methods = null
-            }
-        }
-        ChoiceChips("Appearance", mode.ifBlank { "System" }, listOf("System", "Light", "Dark"), selectTheme)
-        Panel {
-            Heading("Ledger")
-            SettingsLink("Balances", go)
-            SettingsLink("Categories", go)
-            SettingsLink("Bank SMS import", go)
-            SettingsLink("Navigation", go)
-        }
-        Panel {
-            Heading("Expenser on Android")
-            TextButton(onClick = {
-                val manager = AppWidgetManager.getInstance(ledger.activity)
-                if (manager.isRequestPinAppWidgetSupported) {
-                    manager.requestPinAppWidget(ComponentName(ledger.activity, TransactionsWidget::class.java), null, null)
-                }
-            }) { Text("Add recent transactions widget") }
-        }
-        if (ledger.cloud) TextButton(onClick = { confirm = true }) { Text("Sign out") }
-        else Action("Sign in to an account") { go("Sign in") }
     }
-    if (confirm) Confirm("Sign out?", "Your saved account data will be available when you sign in again.",
-        "Sign out", { confirm = false }, signOut)
 }
 
 @Composable
@@ -335,30 +527,6 @@ internal fun BalancePage(ledger: Ledger, revision: Long) {
         Confirm("Use bank balance?", "Set the bank balance to ${money(alert.number("bankBalance"))}.", "Apply", { correction = null }) {
             ledger.action("alerts", alert.copy().put("status", "applied"), json("id" to alert.text("_id"), "action" to "apply"))
             correction = null
-        }
-    }
-}
-
-@Composable
-internal fun TabPage(ledger: Ledger, revision: Long) {
-    val options = listOf("Transactions", "Workflows", "Analysis")
-    val selected = remember(ledger, revision) {
-        ledger.setting("tabs").optJSONArray("items").strings().ifEmpty { listOf("Home") + options + "Profile" }
-    }
-    PageBody {
-        Heading("Show in the bottom bar")
-        Muted("Home and Profile stay in the bottom bar.")
-        options.forEach { label ->
-            val active = label in selected
-            Panel {
-                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(active, role = Role.Switch) {
-                    val changed = if (it) selected + label else selected - label
-                    ledger.setting("tabs", json("items" to JSONArray(listOf("Home") + options.filter(changed::contains) + "Profile")))
-                }, horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text(if (label == "Transactions") "Activity" else label)
-                    Switch(active, onCheckedChange = null)
-                }
-            }
         }
     }
 }

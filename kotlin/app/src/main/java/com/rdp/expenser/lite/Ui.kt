@@ -216,7 +216,7 @@ internal fun ExpenserRoot(activity: MainActivity, incoming: Intent?, clear: () -
         }
     }
     MaterialTheme(colorScheme = if (isDark) dark else light) {
-        val tabs = ledger.setting("tabs").optJSONArray("items").strings().ifEmpty { supportedTabs }
+        val tabs = listOf("Home") + supportedTabs.subList(1, 4).filter(ledger.tabSlots()::contains) + "Profile"
         val rootPage = page in supportedTabs
         Scaffold(
             topBar = {
@@ -269,20 +269,20 @@ internal fun ExpenserRoot(activity: MainActivity, incoming: Intent?, clear: () -
                         "Workflows" -> WorkflowPage(ledger, revision, go, { open("Edit workflow", it) },
                             { open("Add transaction", workflow = it) })
                         "Analysis" -> AnalysisPage(ledger, revision)
-                        "Profile" -> ProfilePage(ledger, revision, go, theme, { mode ->
+                        "Profile" -> ProfilePage(ledger, revision, go, isDark, { mode ->
                             theme = mode
                             ledger.setting("theme", json("mode" to mode))
                         }, {
                             app.remote.signOut()
                             selectTab("Sign in")
-                        })
+                        }) { message = it }
                         "Bank SMS import" -> SmsPage(ledger, revision, go) { message = it }
                         "SMS review" -> ReviewPage(ledger, revision) {
                             open("Add transaction", workflow = it)
                         }
                         "Categories" -> CategoryPage(ledger, revision)
                         "Balances" -> BalancePage(ledger, revision)
-                        "Navigation" -> TabPage(ledger, revision)
+                        "Your profile" -> AccountPage(ledger, revision)
                         "App updates" -> UpdatePage(activity, revision)
                         "Add transaction", "Edit transaction", "Add workflow", "Edit workflow" ->
                             EntryPage(ledger, revision, page.contains("workflow"), original, workflow, ::back)

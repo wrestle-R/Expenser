@@ -248,66 +248,95 @@ private fun ScheduledReminders(ledger: Ledger, revision: Long) {
 }
 
 @Composable
-private fun TransactionRow(row: JSONObject, hidden: Boolean, open: () -> Unit) {
-    val income = row.text("type") == "income"
-    OutlinedCard(onClick = open, colors = CardDefaults.outlinedCardColors(containerColor = MaterialTheme.colorScheme.surface),
-        modifier = Modifier.fillMaxWidth()) {
-        Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Heading(row.label())
-                val category = if (row.text("reviewStatus") == "needs_category") "Needs category" else row.text("category")
-                val shortDate = row.day()?.format(java.time.format.DateTimeFormatter.ofPattern("d MMM")).orEmpty()
-                Muted(listOf(category, paymentName(row.text("paymentMethod")), shortDate).filter(String::isNotBlank).joinToString(" · "))
-                if (!hidden && row.number("splitAmount") > 0) {
-                    Muted("${money(row.number("amount"))} total · ${money(row.number("splitAmount"))} split")
+internal fun TransactionPage(ledger: Ledger, revision: Long, reviewFilter: Boolean, edit: (JSONObject) -> Unit, onAdd: () -> Unit) {
+    val rows = remember(revision, ledger) { ledger.transactions }
+    val hidden = ledger.setting("privacy").optBoolean("hidden")
+    val online = onlineStatus()
+    val colors = expoColors
+    var query by rememberSaveable { mutableStateOf("") }
+    var limit by rememberSaveable { mutableIntStateOf(40) }
+    val pending = remember(rows) { rows.filter { it.text("reviewStatus") == "needs_category" } }
+    val searchable = remember(rows) {
+        rows.map { row ->
+            row to searchText(listOf("description", "category", "paymentMethod", "amount",
+                "importedBankReference", "importedAccountSuffix").joinToString(" ") { row.text(it) })
+        }
+    }
+    val filtered = remember(searchable, query) {
+        val words = searchText(query).split(Regex("\\s+")).filter(String::isNotBlank)
+        searchable.filter { (_, index) -> words.all(index::contains) }.map { it.first }
+    }
+    LaunchedEffect(reviewFilter, pending.firstOrNull()?.text("_id")) {
+        if (reviewFilter) pending.firstOrNull()?.let(edit)
+    }
+    Column(Modifier.fillMaxSize()) {
+        ExpoHeader("Transactions", (if (query.isBlank()) "" else "${filtered.size} matches · ") + "${rows.size} total transactions") {
+            ExpoIconButton("refresh-outline", "Refresh transactions", { SyncWorker.enqueue(ledger.app) })
+            PrivacyAction(ledger, hidden)
+            ExpoButton("Add", onAdd, icon = "add")
+        }
+        ExpoInput(query, { query = it; limit = 40 }, "Search description, category or amount",
+            Modifier.padding(horizontal = 16.dp).padding(bottom = 12.dp), label = "Search transactions",
+            size = 14, radius = 10, padding = PaddingValues(12.dp), background = colors.card)
+        LazyColumn(Modifier.fillMaxWidth().weight(1f), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (!online) item {
+                Notice("cloud-offline-outline", "Offline — changes stay on this phone and upload automatically.")
+            }
+            if (pending.isNotEmpty()) item {
+                val count = pending.size
+                Notice("pricetag-outline", "$count bank " + if (count == 1) "import needs a category" else "imports need a category") {
+                    edit(pending.first())
                 }
             }
-            Text(if (hidden) "••••" else (if (income) "+" else "−") + money(kotlin.math.abs(row.net())),
-                fontWeight = FontWeight.SemiBold)
+            if (filtered.isEmpty()) item {
+                EmptyLedger("receipt-outline", if (query.isBlank()) "No transactions yet" else "No matching transactions",
+                    if (query.isBlank()) "Add your first transaction" else "Clear search",
+                    { if (query.isBlank()) onAdd() else query = "" })
+            }
+            items(filtered.take(limit), key = { it.text("_id") }) { row ->
+                ExpoCard(radius = 14, padding = PaddingValues(14.dp), onClick = { edit(row) }) {
+                    LedgerTransaction(row, hidden, compact = false)
+                }
+            }
+            if (filtered.size > limit) item {
+                ExpoCard(radius = 12, onClick = { limit += 40 }) {
+                    ExpoText("Load More (${filtered.size - limit} remaining)", color = colors.primary,
+                        weight = FontWeight.SemiBold, modifier = Modifier.align(Alignment.CenterHorizontally))
+                }
+            }
         }
     }
 }
 
+private fun searchText(value: String) =
+    java.text.Normalizer.normalize(value, java.text.Normalizer.Form.NFKC).lowercase(java.util.Locale.ROOT)
+
 @Composable
-internal fun TransactionPage(ledger: Ledger, revision: Long, reviewFilter: Boolean, edit: (JSONObject) -> Unit, onAdd: () -> Unit) {
-    val rows = remember(revision, ledger) { ledger.transactions }
-    val hidden = ledger.setting("privacy").optBoolean("hidden")
-    var query by rememberSaveable { mutableStateOf("") }
-    var filter by rememberSaveable(reviewFilter) { mutableStateOf(if (reviewFilter) "Needs category" else "All") }
-    var payment by rememberSaveable { mutableStateOf("All accounts") }
-    var month by rememberSaveable { mutableStateOf("All dates") }
-    val filtered = remember(rows, query, filter, payment, month) {
-        rows.filter {
-            (query.isBlank() || it.label().contains(query, true) || it.text("category").contains(query, true)) &&
-                (filter == "All" || it.text("type").titleCase() == filter ||
-                    filter == "Needs category" && it.text("reviewStatus") == "needs_category") &&
-                (payment == "All accounts" || payment == paymentName(it.text("paymentMethod"))) &&
-                (month == "All dates" || it.day()?.let(YearMonth::from)?.toString() == month)
-        }
+private fun Notice(icon: String, text: String, click: (() -> Unit)? = null) {
+    val colors = expoColors
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(colors.warningBg)
+        .then(if (click == null) Modifier else Modifier.clickable(onClick = click)).padding(12.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        ExpoIcon(icon, 18, colors.warning)
+        ExpoText(text, if (click == null) 12 else 14, if (click == null) colors.warning else colors.text,
+            if (click == null) FontWeight.Normal else FontWeight.SemiBold, Modifier.weight(1f))
+        if (click != null) ExpoIcon("chevron-forward", 18, colors.warning)
     }
-    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
-        LazyColumn(Modifier.widthIn(max = 600.dp).fillMaxSize().padding(horizontal = 18.dp),
-            contentPadding = PaddingValues(bottom = 20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            item {
-                OutlinedTextField(value = query, onValueChange = { query = it }, label = { Text("Search transactions") },
-                    singleLine = true, modifier = Modifier.fillMaxWidth(),
-                    trailingIcon = if (query.isNotBlank()) ({
-                        IconButton(onClick = { query = "" }) { Icon(Icons.Outlined.Close, "Clear search") }
-                    }) else null)
-                ChoiceChips("", filter, listOf("All", "Expense", "Income", "Needs category")) { filter = it }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Box(Modifier.weight(1f)) {
-                        OptionField("Account", payment, listOf("All accounts") + ledger.methods.map(::paymentName)) { payment = it }
-                    }
-                    Box(Modifier.weight(1f)) {
-                        OptionField("Date", month, listOf("All dates") + rows.mapNotNull { it.day()?.let(YearMonth::from)?.toString() }.distinct()) { month = it }
-                    }
-                }
-            }
-            item { Action("Add transaction", onClick = onAdd) }
-            if (filtered.isEmpty()) item { Panel { Muted(if (rows.isEmpty()) "No transactions yet." else "No transactions match these filters.") } }
-            items(filtered, key = { it.text("_id") }) { row -> TransactionRow(row, hidden) { edit(row) } }
+}
+
+@Composable
+private fun EmptyLedger(icon: String, title: String, action: String, onAction: () -> Unit, description: String? = null) {
+    val colors = expoColors
+    ExpoCard(padding = PaddingValues(32.dp)) {
+        Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+            ExpoIcon(icon, 48, colors.muted)
+            Spacer(Modifier.height(16.dp))
+            ExpoText(title, 16, colors.muted, align = TextAlign.Center)
+            if (description != null) ExpoText(description, color = colors.muted,
+                modifier = Modifier.padding(top = 8.dp), align = TextAlign.Center)
+            Spacer(Modifier.height(16.dp))
+            ExpoButton(action, onAction, vertical = 12, horizontal = 20)
         }
     }
 }

@@ -5,6 +5,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
@@ -86,6 +87,6 @@ internal fun ExpoIcon(name: String, size: Int, color: Color = MaterialTheme.colo
     description: String? = null) {
     val glyph = glyphs.getValue(name)
     Text(String(Character.toChars(glyph)),
-        modifier = if (description == null) Modifier else Modifier.semantics { contentDescription = description },
+        modifier = if (description == null) Modifier.clearAndSetSemantics { } else Modifier.semantics { contentDescription = description },
         color = color, style = TextStyle(fontFamily = ionicons, fontSize = size.sp, lineHeight = size.sp))
 }

@@ -225,27 +225,13 @@ internal fun ExpenserRoot(activity: MainActivity, incoming: Intent?, clear: () -
         Scaffold(
             topBar = {
                 if (!rootPage && page !in listOf("Sign in", "Create account", "SMS review")) {
-                    TopAppBar(
-                        title = { Text(when (page) {
-                            "Add transaction" -> "Add Transaction"
-                            "Add workflow", "Edit workflow" -> "Add Workflow"
-                            else -> page
-                        }, fontWeight = FontWeight.SemiBold) },
-                        navigationIcon = {
-                            if (!rootPage) IconButton(onClick = ::back) {
-                                Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Back")
-                            }
-                        },
-                        actions = {
-                            if (editor != null && page == "Edit workflow") {
-                                IconButton(onClick = { confirmDelete = true }) {
-                                    Icon(Icons.Outlined.Delete, "Delete " + page.substringAfter(' '),
-                                        tint = MaterialTheme.colorScheme.error)
-                                }
-                            }
-                        },
-                        colors = TopAppBarDefaults.topAppBarColors(containerColor = expoColors.card)
-                    )
+                    val title = when (page) {
+                        "Add transaction" -> "Add Transaction"
+                        "Add workflow", "Edit workflow" -> "Add Workflow"
+                        else -> page
+                    }
+                    ExpoStackHeader(title, ::back, if (editor != null && page == "Edit workflow")
+                        ({ confirmDelete = true }) else null)
                 }
             },
             bottomBar = {
@@ -308,6 +294,20 @@ internal fun ExpenserRoot(activity: MainActivity, incoming: Intent?, clear: () -
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun ExpoStackHeader(title: String, back: () -> Unit, deleteWorkflow: (() -> Unit)?) {
+    val colors = expoColors
+    Column(Modifier.fillMaxWidth().background(colors.card)) {
+        Row(Modifier.fillMaxWidth().statusBarsPadding().heightIn(min = 56.dp).padding(horizontal = 4.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            ExpoIconButton("arrow-back", "Back", back, size = 24)
+            ExpoText(title, 20, weight = FontWeight.Medium, modifier = Modifier.weight(1f))
+            if (deleteWorkflow != null) ExpoIconButton("trash-outline", "Delete workflow", deleteWorkflow, tint = colors.error)
+        }
+        HorizontalDivider(color = colors.border)
     }
 }
 

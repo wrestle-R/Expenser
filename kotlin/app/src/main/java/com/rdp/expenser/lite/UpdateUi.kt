@@ -50,7 +50,7 @@ internal fun UpdatePrompt(activity: MainActivity, revision: Long, onPage: Boolea
             icon = { Icon(Icons.Outlined.SystemUpdate, null) },
             title = { Text(if (updater.status()?.text("state") == "ready") "Ready to install" else "Update available") },
             text = { Muted(updater.summary()) },
-            confirmButton = { TextButton(onClick = { close(); see() }) { Text("View update") } },
+            confirmButton = { Button(onClick = { close(); see() }) { Text("View update") } },
             dismissButton = { TextButton(onClick = close) { Text("Later") } })
     }
 }
@@ -124,11 +124,11 @@ internal fun UpdatePage(activity: MainActivity, revision: Long) {
             if (state == "queued") {
                 Muted("Download will start when a connection is available.")
                 LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                TextButton(onClick = { updater.pause(release) }) { Text("Cancel queued download") }
+                TextButton(onClick = { updater.pause(release) }, contentPadding = PaddingValues(horizontal = 0.dp)) { Text("Cancel queued download") }
             } else if (state == "downloading") {
                 Muted("$progress% downloaded. You can keep using Expenser.")
                 LinearProgressIndicator(progress = { progress / 100f }, modifier = Modifier.fillMaxWidth(), drawStopIndicator = {})
-                TextButton(onClick = { updater.pause(release) }) { Text("Pause download") }
+                TextButton(onClick = { updater.pause(release) }, contentPadding = PaddingValues(horizontal = 0.dp)) { Text("Pause download") }
             } else if (state == "ready") {
                 val needsPermission = !canInstall
                 Muted(if (needsPermission) "Allow installs from Expenser in Android settings to continue."
@@ -162,7 +162,7 @@ internal fun UpdatePage(activity: MainActivity, revision: Long) {
                     updater.start(release)
                     result = ""
                 }
-                if (updater.visible(release)) TextButton(onClick = { skip = true }) { Text("Skip this version") }
+                if (updater.visible(release)) TextButton(onClick = { skip = true }, contentPadding = PaddingValues(horizontal = 0.dp)) { Text("Skip this version") }
             }
         }
         if (release != null && release.notes.isNotEmpty()) Panel {

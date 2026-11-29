@@ -13,8 +13,11 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.ChevronRight
@@ -44,7 +47,7 @@ internal fun ProfilePage(ledger: Ledger, revision: Long, go: (String) -> Unit, m
     var methods by rememberSaveable { mutableStateOf<String?>(null) }
     var confirm by remember { mutableStateOf(false) }
     PageBody {
-        val updateStatus = remember(revision) { ledger.app.updater.summary() }
+        val updateStatus = remember(revision) { ledger.app.updater.summary().ifBlank { "Version ${BuildConfig.VERSION_NAME}" } }
         Panel { SettingsLink("App updates", go, updateStatus) }
         Panel {
             Heading("Your profile")
@@ -103,9 +106,10 @@ internal fun ProfilePage(ledger: Ledger, revision: Long, go: (String) -> Unit, m
 }
 
 @Composable
-private fun SettingsLink(label: String, go: (String) -> Unit, status: String = "") {
-    TextButton(onClick = { go(label) }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-        contentPadding = PaddingValues(horizontal = 0.dp)) {
+internal fun SettingsLink(label: String, go: (String) -> Unit, status: String = "") {
+    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(8.dp))
+        .clickable(role = Role.Button) { go(label) }.padding(vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Column(Modifier.weight(1f)) {
             Text(label, style = MaterialTheme.typography.titleSmall)
             if (status.isNotBlank()) Muted(status)
@@ -317,7 +321,7 @@ internal fun BalancePage(ledger: Ledger, revision: Long) {
                 method = ledger.methods.first { key -> paymentName(key) == it }
             }
             Muted("Current balance · ${money(ledger.balance(method, rows))}")
-            Field("New balance", value) { value = it }
+            NumericField("New balance", value, currency = true, imeAction = androidx.compose.ui.text.input.ImeAction.Done) { value = it }
             Action("Save balance", effective != null && effective.isFinite() && kotlin.math.abs(effective) <= 100_000_000) {
                 if (effective != null) {
                     ledger.setting("opening-$method", json("date" to nowIso(), "value" to effective))

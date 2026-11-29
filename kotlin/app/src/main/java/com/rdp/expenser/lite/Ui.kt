@@ -139,6 +139,7 @@ internal fun ExpenserRoot(activity: MainActivity, incoming: Intent?, clear: () -
     val ledger = remember(owner) { Ledger(activity, owner) }
     var page by rememberSaveable { mutableStateOf("Start") }
     var history by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
+    var confirmDelete by rememberSaveable { mutableStateOf(false) }
     var reviewFilter by rememberSaveable { mutableStateOf(false) }
     var editor by rememberSaveable { mutableStateOf<String?>(null) }
     var draftWorkflow by rememberSaveable { mutableStateOf<String?>(null) }
@@ -226,6 +227,14 @@ internal fun ExpenserRoot(activity: MainActivity, incoming: Intent?, clear: () -
                                 Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Back")
                             }
                         },
+                        actions = {
+                            if (editor != null && page in listOf("Edit transaction", "Edit workflow")) {
+                                IconButton(onClick = { confirmDelete = true }) {
+                                    Icon(Icons.Outlined.Delete, "Delete " + page.substringAfter(' '),
+                                        tint = MaterialTheme.colorScheme.error)
+                                }
+                            }
+                        },
                         colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background)
                     )
                 }
@@ -254,7 +263,8 @@ internal fun ExpenserRoot(activity: MainActivity, incoming: Intent?, clear: () -
             },
             snackbarHost = { SnackbarHost(snack) }
         ) { inset ->
-            Box(Modifier.fillMaxSize().padding(inset).imePadding()) {
+            val addActionSpace = if (page == "Home" || page == "Transactions") 68.dp else 0.dp
+            Box(Modifier.fillMaxSize().padding(inset).padding(bottom = addActionSpace).imePadding()) {
                 val go: (String) -> Unit = { open(it) }
                 val original = remember(editor) { editor?.let { JSONObject(it) } }
                 val workflow = remember(draftWorkflow) { draftWorkflow?.let { JSONObject(it) } }
@@ -290,6 +300,16 @@ internal fun ExpenserRoot(activity: MainActivity, incoming: Intent?, clear: () -
                     }
                 }
                 UpdatePrompt(activity, revision, page == "App updates", { open("App updates") })
+                if (confirmDelete && original != null) {
+                    val table = if (page == "Edit workflow") "workflows" else "transactions"
+                    val label = table.removeSuffix("s")
+                    Confirm("Delete $label?", "This entry will be removed from your ledger.", "Delete",
+                        { confirmDelete = false }) {
+                        ledger.delete(table, original.text("_id"))
+                        confirmDelete = false
+                        back()
+                    }
+                }
             }
         }
     }
@@ -307,10 +327,10 @@ internal fun PageBody(content: @Composable ColumnScope.() -> Unit) {
 }
 
 @Composable
-internal fun Panel(content: @Composable ColumnScope.() -> Unit) {
+internal fun Panel(contentPadding: PaddingValues = PaddingValues(16.dp), content: @Composable ColumnScope.() -> Unit) {
     OutlinedCard(colors = CardDefaults.outlinedCardColors(containerColor = MaterialTheme.colorScheme.surface),
         modifier = Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp), content = content)
+        Column(Modifier.padding(contentPadding), verticalArrangement = Arrangement.spacedBy(8.dp), content = content)
     }
 }
 
@@ -357,9 +377,13 @@ internal fun ChoiceChips(label: String, selected: String, options: List<String>,
 }
 
 @Composable
-internal fun Field(label: String, value: String, changed: (String) -> Unit) {
+internal fun Field(label: String, value: String, imeAction: ImeAction = ImeAction.Default,
+    onDone: (() -> Unit)? = null, changed: (String) -> Unit) {
+    val focus = LocalFocusManager.current
     OutlinedTextField(value = value, onValueChange = changed, label = { Text(label) },
-        modifier = Modifier.fillMaxWidth(), singleLine = true)
+        modifier = Modifier.fillMaxWidth(), singleLine = true, keyboardOptions = KeyboardOptions(imeAction = imeAction),
+        keyboardActions = KeyboardActions(onNext = { focus.moveFocus(FocusDirection.Next) },
+            onDone = { if (onDone != null) onDone() else focus.clearFocus() }))
 }
 
 @Composable

@@ -223,7 +223,6 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
                 complete = false
             }
         }
-        retrieve { data.replace(owner, "transactions", remote.transactions(owner)) }
         for ((bucket, path) in listOf(
             "categories" to "categories", "workflows" to "workflows",
             "events" to "workflows/events", "alerts" to "bank-imports/reconcile"
@@ -234,6 +233,7 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
                 data.replace(owner, bucket, rows)
             }
         }
+        retrieve { data.replace(owner, "transactions", remote.transactions(owner)) }
         retrieve {
             val profile = remote.api(owner, "user/profile").getJSONObject("profile")
             data.replace(owner, "profile", listOf(profile.put("_id", PROFILE_ID)))

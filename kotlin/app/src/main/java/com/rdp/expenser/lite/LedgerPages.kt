@@ -10,6 +10,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.*
@@ -62,7 +63,7 @@ internal fun HomePage(ledger: Ledger, revision: Long, go: (String) -> Unit,
     val hidden = ledger.setting("privacy").optBoolean("hidden")
     val pending = rows.count { it.text("reviewStatus") == "needs_category" }
     PageBody {
-        Panel {
+        Panel(contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text("Total balance", Modifier.weight(1f).clickable { go("Balances") }, style = MaterialTheme.typography.titleMedium)
                 IconButton(onClick = { ledger.setting("privacy", json("hidden" to !hidden)) }) {
@@ -73,7 +74,8 @@ internal fun HomePage(ledger: Ledger, revision: Long, go: (String) -> Unit,
             Text(if (hidden) "••••••" else money(balances.values.sum()),
                 style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.SemiBold)
             for ((method, balance) in balances) {
-                Row(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+                Row(Modifier.fillMaxWidth().heightIn(min = 40.dp).clickable { go("Balances") },
+                    verticalAlignment = Alignment.CenterVertically) {
                     Muted(paymentName(method))
                     Spacer(Modifier.weight(1f))
                     Text(if (hidden) "••••" else money(balance))
@@ -83,10 +85,9 @@ internal fun HomePage(ledger: Ledger, revision: Long, go: (String) -> Unit,
         if (pending > 0 || alerts.any { it.text("status") == "pending" }) {
             Panel {
                 Heading("Needs your attention")
-                if (pending > 0) TextButton(onClick = { go("Needs category") }) {
-                    Text("Categorize $pending imported " + if (pending == 1) "transaction" else "transactions")
-                }
-                if (alerts.any { it.text("status") == "pending" }) TextButton(onClick = { go("Balances") }) { Text("Review reported bank balance") }
+                if (pending > 0) SettingsLink("Categorize $pending imported " +
+                    if (pending == 1) "transaction" else "transactions", { go("Needs category") })
+                if (alerts.any { it.text("status") == "pending" }) SettingsLink("Review reported bank balance", { go("Balances") })
             }
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
@@ -106,7 +107,6 @@ internal fun HomePage(ledger: Ledger, revision: Long, go: (String) -> Unit,
                 TextButton(onClick = { log(row) }) { Text(row.text("name")) }
             }
         }
-        Spacer(Modifier.height(68.dp))
     }
 }
 
@@ -151,7 +151,7 @@ internal fun TransactionPage(ledger: Ledger, revision: Long, reviewFilter: Boole
     }
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         LazyColumn(Modifier.widthIn(max = 600.dp).fillMaxSize().padding(horizontal = 18.dp),
-            contentPadding = PaddingValues(top = 0.dp, bottom = 90.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            contentPadding = PaddingValues(bottom = 20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             item {
                 OutlinedTextField(value = query, onValueChange = { query = it }, label = { Text("Search transactions") },
                     singleLine = true, modifier = Modifier.fillMaxWidth(),
@@ -283,7 +283,11 @@ internal fun AnalysisPage(ledger: Ledger, revision: Long, review: () -> Unit) {
                     horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     if (!hidden) Box(Modifier.size(10.dp).background(chartColors[index % chartColors.size], CircleShape))
                     if (name == "Uncategorized") {
-                        Text(name, Modifier.weight(1f).clickable(onClick = review).padding(vertical = 6.dp))
+                        Row(Modifier.weight(1f).clickable(onClick = review).heightIn(min = 48.dp),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            Text(name, Modifier.weight(1f), color = MaterialTheme.colorScheme.primary)
+                            Icon(Icons.Outlined.ChevronRight, "Review uncategorized transactions")
+                        }
                     } else Text(name, Modifier.weight(1f))
                     Muted(if (hidden) "••••" else money(amount))
                     if (!hidden && expenses > 0) Muted("${(100 * amount / expenses).toInt()}%")

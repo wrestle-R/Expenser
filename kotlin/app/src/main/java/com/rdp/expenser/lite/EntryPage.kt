@@ -5,7 +5,11 @@ package com.rdp.expenser.lite
 import android.app.DatePickerDialog
 import android.app.TimePickerDialog
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -29,12 +33,16 @@ import java.util.Locale
 
 @Composable
 internal fun NumericField(label: String, value: String, modifier: Modifier = Modifier, currency: Boolean = false,
-    change: (String) -> Unit) {
+    imeAction: ImeAction = ImeAction.Default, onDone: (() -> Unit)? = null, change: (String) -> Unit) {
+    val focus = LocalFocusManager.current
     OutlinedTextField(value = value, onValueChange = change, label = { Text(label) },
         modifier = modifier.fillMaxWidth(), singleLine = true,
         prefix = if (currency) ({ Text("₹") }) else null,
         textStyle = if (currency) MaterialTheme.typography.titleLarge else MaterialTheme.typography.bodyLarge,
-        keyboardOptions = KeyboardOptions(keyboardType = if (currency) KeyboardType.Decimal else KeyboardType.Number))
+        keyboardOptions = KeyboardOptions(keyboardType = if (currency) KeyboardType.Decimal else KeyboardType.Number,
+            imeAction = imeAction),
+        keyboardActions = KeyboardActions(onNext = { focus.moveFocus(FocusDirection.Next) },
+            onDone = { if (onDone != null) onDone() else focus.clearFocus() }))
 }
 
 @Composable
@@ -61,7 +69,6 @@ internal fun EntryPage(ledger: Ledger, revision: Long, workflow: Boolean, origin
     var days by rememberSaveable { mutableStateOf(schedule?.optJSONArray("days")?.strings()?.joinToString(",").orEmpty()) }
     var at by rememberSaveable { mutableStateOf(schedule?.text("time")?.ifBlank { null } ?: "09:00") }
     var error by rememberSaveable { mutableStateOf("") }
-    var askDelete by remember { mutableStateOf(false) }
     val rows = remember(ledger, revision) { ledger.transactions }
     val remainingExpenses = remember(rows, original) {
         val offsets = rows.filter { it.text("exchangeExpenseId").isNotBlank() && it.text("_id") != original?.text("_id") }
@@ -145,6 +152,7 @@ internal fun EntryPage(ledger: Ledger, revision: Long, workflow: Boolean, origin
     LaunchedEffect(Unit) {
         if (!workflow && original == null && preset == null) {
             focus.requestFocus()
+            withFrameNanos { }
             keyboard?.show()
         }
     }
@@ -163,9 +171,9 @@ internal fun EntryPage(ledger: Ledger, revision: Long, workflow: Boolean, origin
                     type = it.lowercase()
                     category = ""
                 }
-                if (workflow) Field("Workflow name", name) { name = it }
+                if (workflow) Field("Workflow name", name, imeAction = ImeAction.Next) { name = it }
                 if (!limited) NumericField(if (workflow && !scheduleOn) "Amount (optional)" else "Amount",
-                    amount, Modifier.focusRequester(focus), currency = true) { amount = it }
+                    amount, Modifier.focusRequester(focus), currency = true, imeAction = ImeAction.Next) { amount = it }
                 val categories = ledger.categories(type).filterNot { limited && type == "income" && it.equals("Exchange", true) }
                 ChoiceChips("Category", category, (categories.take(6) + listOfNotNull(category.takeIf { it.isNotBlank() })).distinct()) {
                     category = it
@@ -176,12 +184,12 @@ internal fun EntryPage(ledger: Ledger, revision: Long, workflow: Boolean, origin
                     TextButton(onClick = { showMessage = !showMessage }) { Text(if (showMessage) "Hide original SMS" else "Show original SMS") }
                     if (showMessage) Muted(preset.text("message"))
                 }
-                Field("Description (optional)", description) { description = it }
+                Field("Description (optional)", description, imeAction = ImeAction.Done) { description = it }
                 if (!limited) {
                     ChoiceChips("Payment method", paymentName(method), (ledger.methods + method).distinct().map(::paymentName)) {
                         method = paymentMethods.first { value -> paymentName(value) == it }
                     }
-                    if (type == "expense") NumericField("Split amount (optional)", split, currency = true) { split = it }
+                    if (type == "expense") NumericField("Split amount (optional)", split, currency = true, imeAction = ImeAction.Done) { split = it }
                 }
                 if (exchangeVisible) {
                     OptionField("Offset an expense", exchangeOptions.entries.find { it.value == exchange }?.key ?: "Choose an expense",
@@ -218,23 +226,17 @@ internal fun EntryPage(ledger: Ledger, revision: Long, workflow: Boolean, origin
                             TimePickerDialog(ledger.activity, pickerTheme, { _, hour, minute -> at = String.format(Locale.ROOT, "%02d:%02d", hour, minute) },
                                 at.substringBefore(':').toInt(), at.substringAfter(':').toInt(),
                                 android.text.format.DateFormat.is24HourFormat(ledger.activity)).show()
-                        }, modifier = Modifier.fillMaxWidth()) { Text("Time · $at") }
+                        }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Time · $at") }
                     }
                 }
             }
         }
+        HorizontalDivider()
         Surface(color = MaterialTheme.colorScheme.background, tonalElevation = 2.dp) {
             Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 8.dp)) {
                 if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error)
                 Action(if (limited) "Save category" else "Save $title", onClick = save)
-                if (original != null) TextButton(onClick = { askDelete = true },
-                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)) { Text("Delete $title") }
             }
         }
-    }
-    if (askDelete && original != null) Confirm("Delete $title?", "This entry will be removed from your ledger.", "Delete",
-        { askDelete = false }) {
-        ledger.delete(table, original.text("_id"))
-        done()
     }
 }

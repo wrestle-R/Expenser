@@ -1,0 +1,8 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widget_body" android:layout_width="match_parent" android:layout_height="match_parent"
+    android:background="@drawable/widget_background" android:orientation="vertical" android:padding="14dp">
+    <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:text="@string/widget_transactions" android:textColor="#FFFFFF" android:textStyle="bold" android:textSize="16sp"/>
+    <TextView android:id="@+id/widget_rows" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:layout_marginTop="6dp" android:lineSpacingExtra="8dp" android:textColor="#E4E4E4" android:textSize="13sp"/>
+</LinearLayout>

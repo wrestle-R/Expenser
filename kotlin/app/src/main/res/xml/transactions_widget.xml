@@ -1,0 +1,4 @@
+<appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
+    android:minWidth="180dp" android:minHeight="105dp"
+    android:updatePeriodMillis="0" android:widgetCategory="home_screen"
+    android:initialLayout="@layout/transactions_widget" android:resizeMode="horizontal|vertical" />

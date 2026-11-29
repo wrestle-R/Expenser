@@ -1,0 +1,4 @@
+<resources>
+    <string name="widget_transactions">Recent transactions</string>
+    <string name="widget_add">Add transaction</string>
+</resources>

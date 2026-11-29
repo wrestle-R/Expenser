@@ -1,0 +1,31 @@
+name: Expenser native Android
+on:
+  push:
+    paths: ['kotlin/**', 'expo/eas.json', 'expo/modules/expenser-bank-notifications/android/**', '.github/workflows/kotlin-android.yml']
+  pull_request:
+    paths: ['kotlin/**', 'expo/eas.json', 'expo/modules/expenser-bank-notifications/android/**', '.github/workflows/kotlin-android.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  apk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: android-actions/setup-android@138b5fb1cf087fdb4c5f3c621466fe304d0cf2e3 # v4.0.3
+      - run: sdkmanager 'platforms;android-36' 'build-tools;36.0.0'
+      - uses: gradle/actions/setup-gradle@v4
+      - run: ./gradlew --no-daemon --max-workers=2 testDebugUnitTest lintDebug assembleDebug
+        working-directory: kotlin
+      - uses: actions/upload-artifact@v4
+        with:
+          name: expenser-kotlin-debug
+          path: kotlin/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error

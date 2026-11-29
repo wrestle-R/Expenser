@@ -1,0 +1,254 @@
+package com.rdp.expenser.lite
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material.icons.outlined.VisibilityOff
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import org.json.JSONObject
+import java.time.LocalDate
+import java.time.YearMonth
+
+internal fun JSONObject.net(): Double {
+    val amount = number("amount")
+    return if (text("type") == "income") amount else -amount + number("splitAmount")
+}
+
+internal fun Ledger.balance(method: String, rows: List<JSONObject>): Double {
+    val account = profile.optJSONArray("balanceAccounts").objects().find { it.text("paymentMethod") == method }
+    val start = account?.text("openingAt").orEmpty()
+    val opening = account?.number("openingBalance") ?: 0.0
+    val value = opening + rows.filter { it.text("paymentMethod") == method && it.text("date") >= start }.sumOf { it.net() }
+    return if (setting("opening-$method").has("value")) {
+        val rebase = setting("opening-$method")
+        rebase.number("value") + rows.filter { it.text("paymentMethod") == method && it.text("date") > rebase.text("date") }
+            .sumOf { it.net() }
+    } else value
+}
+
+@Composable
+internal fun HomePage(ledger: Ledger, revision: Long, go: (String) -> Unit,
+    edit: (JSONObject) -> Unit, log: (JSONObject) -> Unit) {
+    val rows = remember(revision, ledger) { ledger.transactions }
+    val workflows = remember(revision, ledger) { ledger.data.list(ledger.owner, "workflows") }
+    val events = remember(revision, ledger) { ledger.data.list(ledger.owner, "events") }
+    val alerts = remember(revision, ledger) { ledger.data.list(ledger.owner, "alerts") }
+    val balances = remember(revision, ledger) { ledger.methods.associateWith { ledger.balance(it, rows) } }
+    val hidden = ledger.setting("privacy").optBoolean("hidden")
+    val pending = rows.count { it.text("reviewStatus") == "needs_category" }
+    PageBody {
+        Panel {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text("Total balance", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                IconButton(onClick = { ledger.setting("privacy", json("hidden" to !hidden)) }) {
+                    Icon(if (hidden) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+                        if (hidden) "Show balances" else "Hide balances")
+                }
+            }
+            Text(if (hidden) "••••••" else money(balances.values.sum()),
+                style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.SemiBold)
+            for ((method, balance) in balances) {
+                Row(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+                    Muted(paymentName(method))
+                    Spacer(Modifier.weight(1f))
+                    Text(if (hidden) "••••" else money(balance))
+                }
+            }
+        }
+        Action("Add transaction") { go("Add transaction") }
+        if (pending > 0 || alerts.any { it.text("status") == "pending" }) {
+            Panel {
+                Heading("Needs your attention")
+                if (pending > 0) TextButton(onClick = { go("Transactions") }) { Text("Categorize $pending imported transactions") }
+                if (alerts.any { it.text("status") == "pending" }) TextButton(onClick = { go("Balances") }) { Text("Review reported bank balance") }
+            }
+        }
+        if (events.isNotEmpty()) {
+            Heading("Today's scheduled entries")
+            events.forEach { event -> Panel { Heading(event.text("name")); Muted(event.text("status").titleCase()) } }
+        }
+        if (workflows.isNotEmpty()) {
+            Heading("Quick workflows")
+            workflows.take(3).forEach { row ->
+                TextButton(onClick = { log(row) }) { Text(row.text("name")) }
+            }
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically) {
+            Heading("Recent transactions")
+            TextButton(onClick = { go("Transactions") }) { Text("View all") }
+        }
+        if (rows.isEmpty()) Panel { Muted("Your transactions will appear here.") }
+        rows.take(5).forEach { row -> TransactionRow(row, hidden) { edit(row) } }
+    }
+}
+
+@Composable
+private fun TransactionRow(row: JSONObject, hidden: Boolean, open: () -> Unit) {
+    val income = row.text("type") == "income"
+    OutlinedCard(onClick = open, colors = CardDefaults.outlinedCardColors(containerColor = MaterialTheme.colorScheme.surface),
+        modifier = Modifier.fillMaxWidth()) {
+        Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Heading(row.label())
+                val category = if (row.text("reviewStatus") == "needs_category") "Needs category" else row.text("category")
+                Muted(listOf(category, paymentName(row.text("paymentMethod"))).filter(String::isNotBlank).joinToString(" · "))
+            }
+            Text(if (hidden) "••••" else (if (income) "+" else "−") + money(kotlin.math.abs(row.net())),
+                fontWeight = FontWeight.SemiBold)
+        }
+    }
+}
+
+@Composable
+internal fun TransactionPage(ledger: Ledger, revision: Long, go: (String) -> Unit, edit: (JSONObject) -> Unit) {
+    val rows = remember(revision, ledger) { ledger.transactions }
+    val hidden = ledger.setting("privacy").optBoolean("hidden")
+    var query by rememberSaveable { mutableStateOf("") }
+    var filter by rememberSaveable { mutableStateOf("All transactions") }
+    var payment by rememberSaveable { mutableStateOf("All payment methods") }
+    var month by rememberSaveable { mutableStateOf("All dates") }
+    val filtered = remember(rows, query, filter, payment, month) {
+        rows.filter {
+            (query.isBlank() || it.label().contains(query, true) || it.text("category").contains(query, true)) &&
+                (filter == "All transactions" || it.text("type").titleCase() == filter ||
+                    filter == "Needs category" && it.text("reviewStatus") == "needs_category") &&
+                (payment == "All payment methods" || payment == paymentName(it.text("paymentMethod"))) &&
+                (month == "All dates" || it.day()?.let(YearMonth::from)?.toString() == month)
+        }
+    }
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+        LazyColumn(Modifier.widthIn(max = 600.dp).fillMaxSize().padding(horizontal = 18.dp),
+            contentPadding = PaddingValues(top = 10.dp, bottom = 20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            item {
+                Field("Search transactions", query) { query = it }
+                OptionField("Type", filter, listOf("All transactions", "Expense", "Income", "Needs category")) { filter = it }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Box(Modifier.weight(1f)) {
+                        OptionField("Account", payment, listOf("All payment methods") + ledger.methods.map(::paymentName)) { payment = it }
+                    }
+                    Box(Modifier.weight(1f)) {
+                        OptionField("Date", month, listOf("All dates") + rows.mapNotNull { it.day()?.let(YearMonth::from)?.toString() }.distinct()) { month = it }
+                    }
+                }
+            }
+            item { Action("Add transaction") { go("Add transaction") } }
+            if (filtered.isEmpty()) item { Panel { Muted(if (rows.isEmpty()) "No transactions yet." else "No transactions match these filters.") } }
+            items(filtered, key = { it.text("_id") }) { row -> TransactionRow(row, hidden) { edit(row) } }
+        }
+    }
+}
+
+@Composable
+internal fun WorkflowPage(ledger: Ledger, revision: Long, go: (String) -> Unit,
+    edit: (JSONObject) -> Unit, log: (JSONObject) -> Unit) {
+    val workflows = remember(revision, ledger) { ledger.data.list(ledger.owner, "workflows") }
+    val events = remember(revision, ledger) { ledger.data.list(ledger.owner, "events") }
+    var skip by remember { mutableStateOf<JSONObject?>(null) }
+    PageBody {
+        Action("Add workflow") { go("Add workflow") }
+        if (events.isNotEmpty()) {
+            Heading("Today's schedule")
+            for (event in events) Panel {
+                Heading(event.text("name"))
+                Muted(event.text("scheduledAt").take(16).replace('T', ' ') + " · " + event.text("status").titleCase())
+                if (event.text("status") != "skipped") TextButton(onClick = { skip = event }) { Text("Skip today") }
+            }
+        }
+        if (workflows.isEmpty()) Panel {
+            Heading("Save a recurring transaction")
+            Muted("Use a workflow to fill in an entry again or schedule it for specific days.")
+        }
+        for (row in workflows) {
+            val schedule = row.optJSONObject("schedule")
+            Panel {
+                Heading(row.text("name"))
+                val amount = if (row.has("amount") && !row.isNull("amount")) money(row.number("amount")) else "Enter amount when logging"
+                Muted("${row.text("category")} · $amount")
+                if (schedule != null) {
+                    Muted(if (schedule.optBoolean("enabled")) "Scheduled at ${schedule.text("time")}" else "Schedule paused")
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = { log(row) }) { Text("Log") }
+                    TextButton(onClick = { edit(row) }) { Text("Edit") }
+                    if (schedule != null) TextButton(onClick = {
+                        val next = row.copy().put("schedule", schedule.copy().put("enabled", !schedule.optBoolean("enabled")))
+                        ledger.save("workflows", next, row)
+                    }) { Text(if (schedule.optBoolean("enabled")) "Pause" else "Resume") }
+                }
+            }
+        }
+    }
+    skip?.let { event ->
+        Confirm("Skip this occurrence?", "Future occurrences will still run.", "Skip today", { skip = null }) {
+            ledger.action("events", event.copy().put("status", "skipped"), json(
+                "workflowId" to event.text("workflowId"), "localDate" to event.text("localDate"), "action" to "skip"))
+            skip = null
+        }
+    }
+}
+
+@Composable
+internal fun AnalysisPage(ledger: Ledger, revision: Long) {
+    val rows = remember(ledger, revision) { ledger.transactions }
+    val hidden = ledger.setting("privacy").optBoolean("hidden")
+    var period by rememberSaveable { mutableStateOf("This month") }
+    val today = LocalDate.now()
+    val filtered = rows.filter { row ->
+        val date = row.day() ?: return@filter false
+        when (period) {
+            "Last 7 days" -> date in today.minusDays(6)..today
+            "This month" -> YearMonth.from(date) == YearMonth.from(today)
+            "This year" -> date.year == today.year
+            else -> true
+        }
+    }
+    val costs = filtered.filter { it.text("type") == "expense" }
+    val income = filtered.filter { it.text("type") == "income" }.sumOf { it.net() }
+    val expenses = -costs.sumOf { it.net() }
+    val categories = costs.groupBy { it.text("category").ifBlank { "Uncategorized" } }
+        .mapValues { (_, group) -> -group.sumOf { it.net() } }.toList().sortedByDescending { it.second }
+    PageBody {
+        OptionField("Period", period, listOf("Last 7 days", "This month", "This year", "All time")) { period = it }
+        Panel {
+            Heading("Cash flow")
+            for ((label, amount) in listOf("Income" to income, "Expenses" to expenses, "Net" to income - expenses)) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Muted(label)
+                    Text(if (hidden) "••••" else money(amount), fontWeight = FontWeight.SemiBold)
+                }
+            }
+        }
+        Panel {
+            Heading("Spending by category")
+            if (categories.isEmpty()) Muted("No expenses in this period.")
+            for ((name, amount) in categories) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text(name)
+                    Muted(if (hidden) "••••" else money(amount))
+                }
+                if (!hidden) LinearProgressIndicator(progress = { (amount / expenses.coerceAtLeast(1.0)).toFloat().coerceIn(0f, 1f) },
+                    modifier = Modifier.fillMaxWidth())
+            }
+        }
+    }
+}
+
+@Composable
+internal fun Confirm(title: String, body: String, action: String, dismiss: () -> Unit, apply: () -> Unit) {
+    AlertDialog(onDismissRequest = dismiss, title = { Text(title) }, text = { Text(body) },
+        confirmButton = { TextButton(onClick = apply) { Text(action) } },
+        dismissButton = { TextButton(onClick = dismiss) { Text("Cancel") } })
+}

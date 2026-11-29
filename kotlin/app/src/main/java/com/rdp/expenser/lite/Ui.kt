@@ -1,0 +1,398 @@
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+
+package com.rdp.expenser.lite
+
+import android.Manifest
+import android.content.Intent
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.List
+import androidx.compose.material.icons.outlined.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.text.NumberFormat
+import java.time.*
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+
+private val supportedTabs = listOf("Home", "Transactions", "Workflows", "Analysis", "Profile")
+internal val paymentMethods = listOf("bank", "cash", "splitwise")
+private val defaultCategories = mapOf("expense" to listOf("Food", "Transport", "Shopping", "Other"),
+    "income" to listOf("Salary", "Gift", "Exchange", "Other"))
+
+internal fun paymentName(method: String) = when(method) {
+    "bank" -> "Bank (UPI)"
+    "cash" -> "Cash"
+    "splitwise" -> "Splitwise"
+    else -> method
+}
+internal fun money(value: Double): String = NumberFormat.getCurrencyInstance(Locale.forLanguageTag("en-IN")).apply {
+    maximumFractionDigits = 2
+    minimumFractionDigits = 0
+}.format(value)
+internal fun JSONObject.label(): String = text("description").ifBlank { text("category") }.ifBlank { "Transaction" }
+internal fun JSONObject.day(): LocalDate? =
+    runCatching { Instant.parse(text("date")).atZone(ZoneId.systemDefault()).toLocalDate() }.getOrNull()
+internal fun String.titleCase() = replaceFirstChar { it.uppercase() }
+
+private val light = lightColorScheme(
+    background = Color(0xfff4f4f5), surface = Color(0xfffafafa), onBackground = Color(0xff434343),
+    onSurface = Color(0xff434343), onSurfaceVariant = Color(0xff656565), primary = Color(0xff454545),
+    onPrimary = Color.White, primaryContainer = Color(0xffe4e4e4), onPrimaryContainer = Color(0xff292929),
+    surfaceVariant = Color(0xffececec), secondaryContainer = Color(0xffe7e7e7),
+    onSecondaryContainer = Color(0xff434343), outline = Color(0xff8b8b8b), outlineVariant = Color(0xffdadada)
+)
+private val dark = darkColorScheme(
+    background = Color(0xff202020), surface = Color(0xff2a2a2a), onBackground = Color(0xffebebeb),
+    onSurface = Color(0xffebebeb), onSurfaceVariant = Color(0xffadadad), primary = Color(0xffd1d1d1),
+    onPrimary = Color(0xff292929), primaryContainer = Color(0xff414141), onPrimaryContainer = Color(0xffebebeb),
+    surfaceVariant = Color(0xff333333), secondaryContainer = Color(0xff3f3f3f),
+    onSecondaryContainer = Color(0xffebebeb), outline = Color(0xff979797), outlineVariant = Color(0xff535353)
+)
+
+internal class Ledger(val activity: MainActivity, val owner: String) {
+    val app = activity.expenser
+    val data = app.data
+    val cloud = owner != DEVICE_OWNER
+    val profile get() = data.get(owner, "profile", PROFILE_ID) ?: JSONObject()
+    val transactions get() = data.list(owner, "transactions").sortedByDescending { it.text("date") }
+    val methods get() = profile.optJSONArray("paymentMethods").strings().ifEmpty { paymentMethods }
+    fun categories(type: String) =
+        ((defaultCategories[type] ?: emptyList()) + data.list(owner, "categories")
+            .filter { it.text("type") == type }.map { it.text("name") }).distinct()
+    fun setting(key: String) = data.get(owner, "settings", key) ?: JSONObject()
+    fun setting(key: String, value: JSONObject) = data.put(owner, "settings", key, value)
+
+    fun save(table: String, source: JSONObject, existing: JSONObject? = null,
+        patch: JSONObject = source) {
+        val id = existing?.text("_id")?.ifBlank { null } ?: requestId()
+        val verb = if (existing == null) "POST" else "PUT"
+        val body = patch.copy()
+        if (existing == null && table in listOf("workflows", "transactions")) body.put("clientRequestId", id)
+        data.edit(owner, table, id, verb, body, source)
+        changed()
+    }
+
+    fun delete(table: String, id: String) {
+        data.edit(owner, table, id, "DELETE", JSONObject(), null)
+        changed()
+    }
+
+    fun profile(patch: JSONObject) {
+        val merged = profile.copy()
+        patch.keys().forEachRemaining {
+            if (it == "balances") {
+                val balances = merged.optJSONObject(it) ?: JSONObject()
+                val changedBalances = patch.getJSONObject(it)
+                changedBalances.keys().forEachRemaining { method -> balances.put(method, changedBalances.get(method)) }
+                merged.put(it, balances)
+            } else merged.put(it, patch.get(it))
+        }
+        data.edit(owner, "profile", PROFILE_ID, "PUT", patch, merged)
+        changed()
+    }
+
+    fun action(table: String, row: JSONObject, body: JSONObject) {
+        data.edit(owner, table, row.text("_id"), "POST", body, row)
+        changed()
+    }
+
+    private fun changed() {
+        SyncWorker.enqueue(app)
+        refreshWidgets(app)
+    }
+}
+
+@Composable
+internal fun ExpenserRoot(activity: MainActivity, incoming: Intent?, clear: () -> Unit) {
+    val app = activity.expenser
+    val data = app.data
+    val revision by data.revision.collectAsState()
+    val owner = remember(revision) { app.remote.owner() ?: DEVICE_OWNER }
+    val ledger = remember(owner) { Ledger(activity, owner) }
+    var page by rememberSaveable { mutableStateOf("Start") }
+    var backTo by rememberSaveable { mutableStateOf("Home") }
+    var editor by rememberSaveable { mutableStateOf<String?>(null) }
+    var draftWorkflow by rememberSaveable { mutableStateOf<String?>(null) }
+    var theme by remember(revision, owner) { mutableStateOf(ledger.setting("theme").text("mode")) }
+    val isDark = when (theme) { "Light" -> false; "Dark" -> true; else -> isSystemInDarkTheme() }
+    var message by remember { mutableStateOf("") }
+    val snack = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
+
+    fun open(route: String, item: JSONObject? = null, workflow: JSONObject? = null) {
+        backTo = if (page in supportedTabs || page in listOf("Bank SMS import", "SMS review")) page else "Home"
+        editor = item?.toString()
+        draftWorkflow = workflow?.toString()
+        page = route
+    }
+
+    fun back() {
+        page = when (page) {
+            "Create account" -> "Sign in"
+            "Sign in" -> "Start"
+            else -> backTo
+        }
+    }
+
+    LaunchedEffect(owner) {
+        if (owner != DEVICE_OWNER) {
+            if (page in listOf("Start", "Sign in", "Create account")) page = "Home"
+            SyncWorker.enqueue(activity)
+        } else if (page == "Start" && ledger.setting("start").optBoolean("local")) {
+            page = "Home"
+        }
+        refreshWidgets(activity)
+    }
+    LaunchedEffect(message) {
+        if (message.isNotBlank()) {
+            snack.showSnackbar(message)
+            message = ""
+        }
+    }
+    LaunchedEffect(incoming) {
+        val intent = incoming ?: return@LaunchedEffect
+        clear()
+        if (intent.data?.host == "sign-in") {
+            val signedIn = runCatching { withContext(Dispatchers.IO) { app.remote.finishGoogle(intent.data!!) } }.getOrDefault(false)
+            if (!signedIn) message = "Google sign-in could not be completed."
+        }
+        if (intent.getStringExtra("owner") == owner) {
+            intent.getStringExtra("transaction")?.let { id ->
+                data.get(owner, "transactions", id)?.let { open("Edit transaction", it) }
+            }
+        }
+        intent.getStringExtra("route")?.takeIf { it in listOf("Transactions", "Add transaction") }?.let { open(it) }
+    }
+
+    BackHandler(page !in supportedTabs && page != "Start") { back() }
+
+    MaterialTheme(colorScheme = if (isDark) dark else light) {
+        val tabs = ledger.setting("tabs").optJSONArray("items").strings().ifEmpty { supportedTabs }
+        val rootPage = page in supportedTabs
+        Scaffold(
+            topBar = {
+                if (page !in listOf("Start", "Sign in", "Create account")) {
+                    TopAppBar(
+                        title = { Text(if (page == "Home") "Expenser" else page, fontWeight = FontWeight.SemiBold) },
+                        navigationIcon = {
+                            if (!rootPage) IconButton(onClick = ::back) {
+                                Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Back")
+                            }
+                        },
+                        actions = {
+                            if (page == "Home") {
+                                IconButton(onClick = { open("Add transaction") }) {
+                                    Icon(Icons.Outlined.Add, "Add transaction")
+                                }
+                            }
+                        },
+                        colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background)
+                    )
+                }
+            },
+            bottomBar = {
+                if (rootPage) NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
+                    for (tab in tabs) {
+                        val icon = when (tab) {
+                            "Home" -> Icons.Outlined.Home
+                            "Transactions" -> Icons.AutoMirrored.Outlined.List
+                            "Workflows" -> Icons.Outlined.Bolt
+                            "Analysis" -> Icons.Outlined.BarChart
+                            else -> Icons.Outlined.Person
+                        }
+                        NavigationBarItem(selected = page == tab, onClick = { page = tab },
+                            icon = { Icon(icon, tab) }, label = { Text(if (tab == "Transactions") "Activity" else tab) })
+                    }
+                }
+            },
+            snackbarHost = { SnackbarHost(snack) }
+        ) { inset ->
+            Box(Modifier.fillMaxSize().padding(inset).imePadding()) {
+                val go: (String) -> Unit = { open(it) }
+                val original = remember(editor) { editor?.let { JSONObject(it) } }
+                val workflow = remember(draftWorkflow) { draftWorkflow?.let { JSONObject(it) } }
+                key(page) {
+                    when (page) {
+                        "Start", "Sign in", "Create account" -> AuthPage(page, ledger, go, {
+                            ledger.setting("start", json("local" to true))
+                            page = "Home"
+                        }, { message = it })
+                        "Home" -> HomePage(ledger, revision, go, { open("Edit transaction", it) },
+                            { open("Add transaction", workflow = it) })
+                        "Transactions" -> TransactionPage(ledger, revision, go, { open("Edit transaction", it) })
+                        "Workflows" -> WorkflowPage(ledger, revision, go, { open("Edit workflow", it) },
+                            { open("Add transaction", workflow = it) })
+                        "Analysis" -> AnalysisPage(ledger, revision)
+                        "Profile" -> ProfilePage(ledger, revision, go, theme, { mode ->
+                            theme = mode
+                            ledger.setting("theme", json("mode" to mode))
+                        }, {
+                            app.remote.signOut()
+                            page = "Start"
+                        })
+                        "Bank SMS import" -> SmsPage(ledger, revision, go) { message = it }
+                        "SMS review" -> ReviewPage(ledger, revision) {
+                            open("Add transaction", workflow = it)
+                        }
+                        "Categories" -> CategoryPage(ledger, revision)
+                        "Balances" -> BalancePage(ledger, revision)
+                        "Navigation" -> TabPage(ledger, revision)
+                        "App updates" -> UpdatePage(activity, revision)
+                        "Add transaction", "Edit transaction", "Add workflow", "Edit workflow" ->
+                            EntryPage(ledger, revision, page.contains("workflow"), original, workflow, ::back)
+                    }
+                }
+                UpdatePrompt(activity, revision, page == "App updates", { open("App updates") })
+            }
+        }
+    }
+}
+
+@Composable
+internal fun PageBody(content: @Composable ColumnScope.() -> Unit) {
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+        Column(
+            Modifier.widthIn(max = 600.dp).fillMaxWidth().fillMaxHeight().verticalScroll(rememberScrollState())
+                .padding(horizontal = 18.dp).padding(top = 10.dp, bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp), content = content
+        )
+    }
+}
+
+@Composable
+internal fun Panel(content: @Composable ColumnScope.() -> Unit) {
+    OutlinedCard(colors = CardDefaults.outlinedCardColors(containerColor = MaterialTheme.colorScheme.surface),
+        modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp), content = content)
+    }
+}
+
+@Composable
+internal fun Heading(text: String) = Text(text, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+
+@Composable
+internal fun Muted(text: String) =
+    Text(text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+
+@Composable
+internal fun Action(text: String, enabled: Boolean = true, onClick: () -> Unit) =
+    Button(onClick = onClick, enabled = enabled, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text(text) }
+
+@Composable
+internal fun OptionField(label: String, selected: String, options: List<String>, onChoose: (String) -> Unit) {
+    var expanded by remember { mutableStateOf(false) }
+    ExposedDropdownMenuBox(expanded = expanded, onExpandedChange = { expanded = it }) {
+        OutlinedTextField(
+            value = selected, onValueChange = {}, label = { Text(label) }, readOnly = true,
+            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded) },
+            modifier = Modifier.menuAnchor(MenuAnchorType.PrimaryNotEditable).fillMaxWidth()
+        )
+        ExposedDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            options.forEach { value ->
+                DropdownMenuItem(text = { Text(value) }, onClick = { expanded = false; onChoose(value) })
+            }
+        }
+    }
+}
+
+@Composable
+internal fun Field(label: String, value: String, changed: (String) -> Unit) {
+    OutlinedTextField(value = value, onValueChange = changed, label = { Text(label) },
+        modifier = Modifier.fillMaxWidth(), singleLine = true)
+}
+
+@Composable
+private fun AuthPage(page: String, ledger: Ledger, go: (String) -> Unit, local: () -> Unit, feedback: (String) -> Unit) {
+    val scope = rememberCoroutineScope()
+    var email by rememberSaveable { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
+    var name by rememberSaveable { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var showPassword by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf("") }
+    val creating = page == "Create account"
+    PageBody {
+        Spacer(Modifier.height(24.dp))
+        Icon(Icons.Outlined.AccountBalanceWallet, null, Modifier.size(36.dp))
+        Text(if (creating) "Create account" else "Expenser", style = MaterialTheme.typography.headlineLarge,
+            fontWeight = FontWeight.Bold)
+        if (page == "Start") {
+            Muted("Track spending and review bank transactions.")
+            Action("Sign in") { go("Sign in") }
+            OutlinedButton(onClick = { go("Create account") }, modifier = Modifier.fillMaxWidth()) { Text("Create account") }
+            TextButton(onClick = local, modifier = Modifier.fillMaxWidth()) { Text("Continue on this device") }
+        } else {
+            Muted(if (creating) "Start with email and password." else "Sign in to sync your transactions across devices.")
+            if (creating) Field("Name", name) { name = it }
+            OutlinedTextField(value = email, onValueChange = { email = it }, label = { Text("Email") },
+                modifier = Modifier.fillMaxWidth(), singleLine = true,
+                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Email))
+            OutlinedTextField(value = password, onValueChange = { password = it }, label = { Text("Password") },
+                modifier = Modifier.fillMaxWidth(), singleLine = true,
+                visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
+                trailingIcon = { IconButton(onClick = { showPassword = !showPassword }) {
+                    Icon(if (showPassword) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+                        if (showPassword) "Hide password" else "Show password")
+                } })
+            if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error)
+            Action(if (busy) "Please wait" else if (creating) "Create account" else "Sign in", !busy) {
+                if ('@' !in email || password.length < 6 || creating && name.isBlank()) {
+                    error = "Enter a valid email, a password of at least six characters, and your name if creating an account."
+                } else {
+                    busy = true
+                    error = ""
+                    scope.launch {
+                        try {
+                            val signedIn = withContext(Dispatchers.IO) {
+                                ledger.app.remote.password(email.trim(), password, name.trim().takeIf { creating })
+                            }
+                            if (!signedIn) {
+                                feedback("Check your email to confirm your account.")
+                                go("Sign in")
+                            }
+                        } catch (e: HttpFailure) {
+                            error = if (e.status >= 500) "Sign-in is temporarily unavailable." else e.message.orEmpty()
+                        } catch (_: java.io.IOException) {
+                            error = "Connect to the internet to sign in."
+                        } finally {
+                            busy = false
+                        }
+                    }
+                }
+            }
+            if (!creating) OutlinedButton(onClick = {
+                scope.launch {
+                    runCatching {
+                        val url = withContext(Dispatchers.IO) { ledger.app.remote.googleUrl() }
+                        ledger.activity.startActivity(Intent(Intent.ACTION_VIEW, url))
+                    }.onFailure { error = "Google sign-in could not open." }
+                }
+            }, modifier = Modifier.fillMaxWidth()) { Text("Continue with Google") }
+            TextButton(onClick = { go(if (creating) "Sign in" else "Create account") }) {
+                Text(if (creating) "Already have an account? Sign in" else "Create an account")
+            }
+        }
+    }
+}

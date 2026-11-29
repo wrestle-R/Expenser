@@ -33,6 +33,7 @@ import androidx.compose.ui.unit.dp
 import org.json.JSONObject
 import java.time.LocalDate
 import java.time.YearMonth
+import kotlin.math.roundToInt
 
 internal fun JSONObject.net(): Double {
     val amount = number("amount")
@@ -430,88 +431,113 @@ private fun WorkflowTag(label: String, ink: Color, background: Color, icon: Stri
 }
 
 @Composable
-internal fun AnalysisPage(ledger: Ledger, revision: Long, review: () -> Unit) {
-    val rows = remember(ledger, revision) { ledger.transactions }
+internal fun AnalysisPage(ledger: Ledger, revision: Long) {
+    val rows = remember(revision, ledger) { ledger.transactions.filter { it.text("deletedAt").isBlank() } }
     val hidden = ledger.setting("privacy").optBoolean("hidden")
-    var period by rememberSaveable { mutableStateOf("This month") }
-    val today = LocalDate.now()
-    val filtered = rows.filter { row ->
-        val date = row.day() ?: return@filter false
-        when (period) {
-            "Last 7 days" -> date in today.minusDays(6)..today
-            "This month" -> YearMonth.from(date) == YearMonth.from(today)
-            "This year" -> date.year == today.year
-            else -> true
+    val colors = expoColors
+    val month = YearMonth.now()
+    val income = rows.filter { it.text("type") == "income" }.sumOf { it.number("amount") }
+    val expenses = rows.filter { it.text("type") == "expense" }
+    val cost = expenses.sumOf { (-it.net()).coerceAtLeast(0.0) }
+    val methods = expenses.groupBy { paymentName(it.text("paymentMethod")) }.map { (name, group) ->
+        name to group.sumOf { (-it.net()).coerceAtLeast(0.0) }
+    }.sortedByDescending { it.second }.take(5)
+    val recent = expenses.filter { it.day()?.let(YearMonth::from) == month }
+    val categories = recent.groupBy { row ->
+        row.text("category").takeUnless { it.isBlank() || it.equals("bank import", true) } ?: "Uncategorized"
+    }.entries.mapIndexed { index, (name, group) ->
+        ChartSlice(name, group.sumOf { (-it.net()).coerceAtLeast(0.0) }, chartColors[index % chartColors.size])
+    }.sortedByDescending { it.amount }
+    val total = categories.sumOf { it.amount }
+    val net = income - cost
+
+    Column(Modifier.fillMaxSize()) {
+        ExpoHeader("Analysis", "${rows.size} active transactions") {
+            ExpoIconButton("refresh-outline", "Refresh analysis", { SyncWorker.enqueue(ledger.app) })
+            PrivacyAction(ledger, hidden)
         }
-    }
-    val costs = filtered.filter { it.text("type") == "expense" }
-    val income = filtered.filter { it.text("type") == "income" }.sumOf { it.net() }
-    val expenses = -costs.sumOf { it.net() }
-    val accounts = costs.groupBy { paymentName(it.text("paymentMethod")) }
-        .mapValues { (_, group) -> -group.sumOf { it.net() } }.toList().sortedByDescending { it.second }
-    val categories = costs.groupBy { it.text("category").ifBlank { "Uncategorized" } }
-        .mapValues { (_, group) -> -group.sumOf { it.net() } }.toList().sortedByDescending { it.second }
-    PageBody {
-        ChoiceChips("Period", period, listOf("Last 7 days", "This month", "This year", "All time")) { period = it }
-        Panel {
-            Heading("Cash flow")
-            for ((label, amount) in listOf("Income" to income, "Expenses" to expenses, "Net" to income - expenses)) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Muted(label)
-                    Text(if (hidden) "••••" else money(amount), fontWeight = FontWeight.SemiBold)
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 32.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                ExpoCard(Modifier.weight(1f)) {
+                    ExpoText("Income", 12, colors.muted)
+                    ExpoText(ledgerAmount(income, hidden), 18, colors.success, FontWeight.Bold, Modifier.padding(top = 8.dp))
+                }
+                ExpoCard(Modifier.weight(1f)) {
+                    ExpoText("Expense", 12, colors.muted)
+                    ExpoText(ledgerAmount(cost, hidden), 18, colors.error, FontWeight.Bold, Modifier.padding(top = 8.dp))
                 }
             }
-        }
-        Panel {
-            Heading("Spending by category")
-            if (categories.isEmpty()) Muted("No expenses in this period.")
-            if (categories.isNotEmpty() && !hidden) {
-                Box(Modifier.fillMaxWidth().padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
-                    Canvas(Modifier.size(140.dp).padding(12.dp)) {
-                        var start = -90f
-                        categories.forEachIndexed { index, (_, amount) ->
-                            val sweep = (amount / expenses.coerceAtLeast(0.01) * 360).toFloat()
-                            drawArc(chartColors[index % chartColors.size], start + 1.5f,
-                                (sweep - 3f).coerceAtLeast(0f), false, style = Stroke(12.dp.toPx()))
-                            start += sweep
+            ExpoCard(padding = PaddingValues(18.dp)) {
+                ExpoText("Net flow", 13, colors.muted)
+                ExpoText(ledgerAmount(net, hidden), 28, if (net >= 0.0) colors.success else colors.error,
+                    FontWeight.ExtraBold, Modifier.padding(top = 8.dp))
+            }
+            ExpoCard(padding = PaddingValues(18.dp)) {
+                ExpoText("Top spending", 18, weight = FontWeight.Bold, modifier = Modifier.padding(bottom = 12.dp))
+                if (methods.isEmpty()) ExpoText("No expense data yet.", color = colors.muted)
+                for ((name, amount) in methods) {
+                    HorizontalDivider(color = colors.border)
+                    Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                        ExpoText(name, weight = FontWeight.SemiBold)
+                        ExpoText(ledgerAmount(amount, hidden), color = colors.error, weight = FontWeight.Bold)
+                    }
+                }
+            }
+            ExpoCard(padding = PaddingValues(18.dp)) {
+                ExpoText("This month by category", 18, weight = FontWeight.Bold)
+                val monthLabel = month.format(java.time.format.DateTimeFormatter.ofPattern("MMMM yyyy"))
+                ExpoText("$monthLabel · ${recent.size} expense transactions", 13, colors.muted,
+                    modifier = Modifier.padding(top = 4.dp))
+                if (categories.isEmpty()) {
+                    Column(Modifier.fillMaxWidth().padding(vertical = 28.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally) {
+                        ExpoIcon("pie-chart-outline", 34, colors.muted)
+                        ExpoText("No current-month expense data yet.", color = colors.muted,
+                            modifier = Modifier.padding(top = 10.dp), align = TextAlign.Center)
+                    }
+                } else {
+                    Box(Modifier.align(Alignment.CenterHorizontally).padding(vertical = 18.dp).size(164.dp),
+                        contentAlignment = Alignment.Center) {
+                        Canvas(Modifier.fillMaxSize().padding(11.dp)) {
+                            drawArc(colors.secondary, 0f, 360f, false, style = Stroke(22.dp.toPx()))
+                            var start = -90f
+                            for (slice in categories) {
+                                val sweep = (slice.amount / total.coerceAtLeast(.01) * 360).toFloat()
+                                drawArc(slice.color, start + 1.5f, (sweep - 3f).coerceAtLeast(0f), false, style = Stroke(22.dp.toPx()))
+                                start += sweep
+                            }
+                        }
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            ExpoText("Spent", 12, colors.muted)
+                            ExpoText(ledgerAmount(total, hidden), 18, weight = FontWeight.ExtraBold,
+                                modifier = Modifier.padding(top = 4.dp))
                         }
                     }
-                    Text(money(expenses), fontWeight = FontWeight.SemiBold)
-                }
-            }
-            for ((index, value) in categories.withIndex()) {
-                val (name, amount) = value
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    if (!hidden) Box(Modifier.size(10.dp).background(chartColors[index % chartColors.size], CircleShape))
-                    if (name == "Uncategorized") {
-                        Row(Modifier.weight(1f).clickable(onClick = review).heightIn(min = 48.dp),
-                            verticalAlignment = Alignment.CenterVertically) {
-                            Text(name, Modifier.weight(1f), color = MaterialTheme.colorScheme.primary)
-                            Icon(Icons.Outlined.ChevronRight, "Review uncategorized transactions")
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        for (slice in categories) {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalAlignment = Alignment.CenterVertically) {
+                                StatusDot(slice.color, 10)
+                                Column(Modifier.weight(1f)) {
+                                    ExpoText(slice.name, weight = FontWeight.SemiBold)
+                                    val percentage = (100 * slice.amount / total.coerceAtLeast(.01)).roundToInt()
+                                    ExpoText("$percentage%", 12, colors.muted)
+                                }
+                                ExpoText(ledgerAmount(slice.amount, hidden), weight = FontWeight.Bold)
+                            }
                         }
-                    } else Text(name, Modifier.weight(1f))
-                    Muted(if (hidden) "••••" else money(amount))
-                    if (!hidden && expenses > 0) Muted("${(100 * amount / expenses).toInt()}%")
+                    }
                 }
-            }
-        }
-        if (accounts.isNotEmpty()) Panel {
-            Heading("Spending by payment method")
-            for ((name, amount) in accounts) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text(name)
-                    Muted(if (hidden) "••••" else money(amount))
-                }
-                if (!hidden) LinearProgressIndicator(progress = { (amount / expenses.coerceAtLeast(0.01)).toFloat().coerceIn(0f, 1f) },
-                    modifier = Modifier.fillMaxWidth(), drawStopIndicator = {})
             }
         }
     }
 }
 
-private val chartColors = listOf(Color(0xff5278a7), Color(0xff9e7457), Color(0xff62866d),
-    Color(0xff8b709e), Color(0xff9f6679), Color(0xff637c83))
+private data class ChartSlice(val name: String, val amount: Double, val color: Color)
+
+private val chartColors = listOf(Color(0xffef4444), Color(0xfff97316), Color(0xffeab308), Color(0xff22c55e),
+    Color(0xff06b6d4), Color(0xff3b82f6), Color(0xff8b5cf6), Color(0xffec4899))
 
 @Composable
 internal fun Confirm(title: String, body: String, action: String, dismiss: () -> Unit, apply: () -> Unit) {

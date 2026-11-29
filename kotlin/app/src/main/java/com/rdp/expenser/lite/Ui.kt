@@ -261,11 +261,14 @@ internal fun ExpenserRoot(activity: MainActivity, incoming: Intent?, clear: () -
                             selectTab("Home")
                         }, { message = it }, { selectTab("Home") })
                         "Home" -> HomePage(ledger, revision, go, { open("Add transaction", workflow = it) })
-                        "Transactions" -> TransactionPage(ledger, revision, reviewFilter, { open("Edit transaction", it) },
+                        "Transactions" -> TransactionPage(ledger, revision, reviewFilter, {
+                            reviewFilter = false
+                            open("Edit transaction", it)
+                        },
                             onAdd = { open("Add transaction") })
                         "Workflows" -> WorkflowPage(ledger, revision, go, { open("Edit workflow", it) },
                             { open("Add transaction", workflow = it) })
-                        "Analysis" -> AnalysisPage(ledger, revision) { open("Needs category") }
+                        "Analysis" -> AnalysisPage(ledger, revision)
                         "Profile" -> ProfilePage(ledger, revision, go, theme, { mode ->
                             theme = mode
                             ledger.setting("theme", json("mode" to mode))

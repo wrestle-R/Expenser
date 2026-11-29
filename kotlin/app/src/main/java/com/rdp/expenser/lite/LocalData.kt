@@ -149,13 +149,34 @@ internal class LocalData(context: Context) : SQLiteOpenHelper(context, "expenser
             if (optimistic == null) erase(db, owner, bucket, id)
             else write(db, owner, bucket, id, optimistic.copy().put("_id", id))
             if (owner == DEVICE_OWNER) return@transaction
-            db.insertOrThrow("edits", null, ContentValues().apply {
-                put("owner", owner)
-                put("bucket", bucket)
-                put("id", id)
-                put("verb", verb)
-                put("payload", seal(body, "$owner/$bucket/$id/$verb"))
-            })
+            queue(db, owner, bucket, id, verb, body)
+        }
+
+    private fun queue(db: SQLiteDatabase, owner: String, bucket: String, id: String, verb: String, body: JSONObject) {
+        db.insertOrThrow("edits", null, ContentValues().apply {
+            put("owner", owner)
+            put("bucket", bucket)
+            put("id", id)
+            put("verb", verb)
+            put("payload", seal(body, "$owner/$bucket/$id/$verb"))
+        })
+    }
+
+    fun importLite(owner: String, session: JSONObject, records: Map<String, List<JSONObject>>, edits: List<Edit>) =
+        transaction { db ->
+            if (get("app", "settings", "lite-migrated") != null || get("app", "settings", "session") != null) return@transaction
+            for ((bucket, rows) in records) {
+                for (value in rows) {
+                    val id = value.text("_id")
+                    if (id.isNotEmpty()) write(db, owner, bucket, id, value)
+                }
+            }
+            for (edit in edits) {
+                queue(db, owner, edit.table, edit.id, edit.verb, edit.body)
+                if (edit.verb == "DELETE") erase(db, owner, edit.table, edit.id)
+            }
+            write(db, "app", "settings", "session", session)
+            write(db, "app", "settings", "lite-migrated", JSONObject())
         }
 
     fun edits(owner: String): List<Edit> = readableDatabase.query(

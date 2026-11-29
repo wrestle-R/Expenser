@@ -122,7 +122,7 @@ internal fun SmsPage(ledger: Ledger, revision: Long, go: (String) -> Unit, feedb
                 verticalAlignment = Alignment.CenterVertically) {
                 Heading("Automatic import")
                 Switch(checked = enabled, enabled = ledger.cloud, onCheckedChange = {
-                    ledger.setting("imports", json("enabled" to it))
+                    setSmsEnabled(ledger.app, ledger.owner, it)
                     if (it) receiver.launch(Manifest.permission.RECEIVE_SMS)
                 })
             }

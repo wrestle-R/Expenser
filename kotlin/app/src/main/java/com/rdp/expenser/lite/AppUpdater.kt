@@ -107,7 +107,7 @@ internal class AppUpdater(private val app: ExpenserApp) {
     fun shouldPrompt(candidate: NativeRelease): Boolean {
         val later = data.get(UPDATE_OWNER, UPDATE_BUCKET, "later")
         return visible(candidate) && (later?.optInt("code") != candidate.code ||
-            System.currentTimeMillis() - later.optLong("at") !in 0 until CHECK_INTERVAL)
+            System.currentTimeMillis() - (later?.optLong("at") ?: 0L) !in 0 until CHECK_INTERVAL)
     }
 
     fun start(candidate: NativeRelease) {

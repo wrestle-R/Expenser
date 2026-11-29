@@ -16,6 +16,8 @@ import android.os.Build
 import android.provider.Telephony
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
+import android.service.quicksettings.Tile
+import android.service.quicksettings.TileService
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import androidx.work.BackoffPolicy
@@ -48,6 +50,9 @@ class ExpenserApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        if (!BuildConfig.EMULATOR_FIXTURE) runCatching { importLiteStorage(this) }.onFailure {
+            android.util.Log.w("Expenser", "Lite data could not be read. The original database was preserved.")
+        }
         val notifications = getSystemService(NotificationManager::class.java)
         notifications.createNotificationChannel(NotificationChannel("imports", "Imported transactions", NotificationManager.IMPORTANCE_DEFAULT))
         SyncWorker.periodic(this)
@@ -63,7 +68,7 @@ private val ingest = Executors.newSingleThreadExecutor()
 internal fun captureSms(context: Context, sender: String?, body: String, at: Long, source: String) {
     val app = context.expenser
     val owner = app.remote.owner() ?: return
-    if (app.data.get(owner, "settings", "imports")?.optBoolean("enabled") != true) return
+    if (!smsEnabled(app, owner)) return
     val normalized = body.replace(Regex("\\s+"), " ").trim().take(4000)
     if (!FinancialSmsCandidateDetector.isCandidate(normalized)) return
     val signature = MessageDigest.getInstance("SHA-256")
@@ -103,7 +108,9 @@ class SmsNotificationListener : NotificationListenerService() {
             extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString(),
             extras.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)?.map(CharSequence::toString).orEmpty(),
             extras.getCharSequence(Notification.EXTRA_TEXT)?.toString(),
-            emptyList()
+            extras.getParcelableArray(Notification.EXTRA_MESSAGES)?.let {
+                Notification.MessagingStyle.Message.getMessagesFromBundleArray(it).map { item -> item.text.toString() }
+            }.orEmpty()
         ) ?: return
         ingest.execute {
             captureSms(this, extras.getCharSequence(Notification.EXTRA_TITLE)?.toString(), message,
@@ -152,8 +159,9 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
                     retry = true
                 }
             }
-            for (message in data.list(owner, "sms").filterNot { it.optBoolean("done") }.take(30)) {
-                if (isStopped || remote.owner() != owner) break
+            val queued = if (smsEnabled(app, owner)) data.list(owner, "sms").filterNot { it.optBoolean("done") }.take(30) else emptyList()
+            for (message in queued) {
+                if (isStopped || remote.owner() != owner || !smsEnabled(app, owner)) break
                 try {
                     parse(owner, message)
                 } catch (e: Exception) {
@@ -170,7 +178,7 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
                 }
                 refreshWidgets(app)
             }
-            val remaining = data.list(owner, "sms").any { !it.optBoolean("done") }
+            val remaining = smsEnabled(app, owner) && data.list(owner, "sms").any { !it.optBoolean("done") }
             if (retry || remaining || data.edits(owner).isNotEmpty()) Result.retry() else Result.success()
         }
     }
@@ -287,5 +295,38 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
             val request = PeriodicWorkRequestBuilder<SyncWorker>(15, TimeUnit.MINUTES).setConstraints(online).build()
             WorkManager.getInstance(context).enqueueUniquePeriodicWork("expenser-periodic", ExistingPeriodicWorkPolicy.KEEP, request)
         }
+    }
+}
+
+internal fun smsEnabled(app: ExpenserApp, owner: String): Boolean =
+    app.data.get(owner, "settings", "imports")?.optBoolean("enabled") == true
+
+internal fun setSmsEnabled(app: ExpenserApp, owner: String, enabled: Boolean) {
+    app.data.put(owner, "settings", "imports", json("enabled" to enabled))
+    TileService.requestListeningState(app, android.content.ComponentName(app, SmsImportTile::class.java))
+    if (enabled) SyncWorker.enqueue(app)
+}
+
+class SmsImportTile : TileService() {
+    override fun onStartListening() {
+        val owner = expenser.remote.owner()
+        qsTile?.apply {
+            label = "Expenser SMS import"
+            state = when {
+                owner == null -> Tile.STATE_UNAVAILABLE
+                smsEnabled(expenser, owner) -> Tile.STATE_ACTIVE
+                else -> Tile.STATE_INACTIVE
+            }
+            updateTile()
+        }
+    }
+
+    override fun onClick() {
+        val toggle = Runnable {
+            val owner = expenser.remote.owner() ?: return@Runnable
+            setSmsEnabled(expenser, owner, !smsEnabled(expenser, owner))
+            onStartListening()
+        }
+        if (isLocked) unlockAndRun(toggle) else toggle.run()
     }
 }

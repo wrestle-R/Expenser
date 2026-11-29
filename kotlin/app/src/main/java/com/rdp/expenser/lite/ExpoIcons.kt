@@ -60,6 +60,19 @@ private val glyphs = mapOf(
     "time-outline" to 0xf5de,
     "cloud-download-outline" to 0xf258,
     "alert-circle-outline" to 0xf114,
+    "pause-outline" to 0xf497,
+    "play-outline" to 0xf4d6,
+    "restaurant-outline" to 0xf536,
+    "car-outline" to 0xf1e2,
+    "bag-handle-outline" to 0xf15f,
+    "ellipsis-horizontal-circle-outline" to 0xf2d0,
+    "briefcase-outline" to 0xf1b2,
+    "gift-outline" to 0xf338,
+    "swap-horizontal-outline" to 0xf5b1,
+    "school-outline" to 0xf55d,
+    "people-outline" to 0xf4a3,
+    "barbell-outline" to 0xf173,
+    "airplane-outline" to 0xf10a,
 )
 
 @Composable

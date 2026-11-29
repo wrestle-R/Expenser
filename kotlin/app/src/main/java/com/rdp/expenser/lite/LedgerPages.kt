@@ -54,7 +54,7 @@ internal fun Ledger.balance(method: String, rows: List<JSONObject>): Double {
 
 @Composable
 internal fun HomePage(ledger: Ledger, revision: Long, go: (String) -> Unit,
-    edit: (JSONObject) -> Unit, log: (JSONObject) -> Unit) {
+    log: (JSONObject) -> Unit) {
     val rows = remember(revision, ledger) { ledger.transactions }
     val workflows = remember(revision, ledger) { ledger.data.list(ledger.owner, "workflows") }
     val events = remember(revision, ledger) { ledger.data.list(ledger.owner, "events") }
@@ -96,7 +96,7 @@ internal fun HomePage(ledger: Ledger, revision: Long, go: (String) -> Unit,
             TextButton(onClick = { go("Transactions") }) { Text("View all") }
         }
         if (rows.isEmpty()) Panel { Muted("Your transactions will appear here.") }
-        rows.take(5).forEach { row -> TransactionRow(row, hidden) { edit(row) } }
+        rows.take(5).forEach { row -> TransactionRow(row, hidden) { go("Transactions") } }
         if (events.isNotEmpty()) {
             Heading("Today's scheduled entries")
             events.forEach { event -> Panel { Heading(event.text("name")); Muted(event.text("status").titleCase()) } }
@@ -133,7 +133,7 @@ private fun TransactionRow(row: JSONObject, hidden: Boolean, open: () -> Unit) {
 }
 
 @Composable
-internal fun TransactionPage(ledger: Ledger, revision: Long, reviewFilter: Boolean, edit: (JSONObject) -> Unit) {
+internal fun TransactionPage(ledger: Ledger, revision: Long, reviewFilter: Boolean, edit: (JSONObject) -> Unit, onAdd: () -> Unit) {
     val rows = remember(revision, ledger) { ledger.transactions }
     val hidden = ledger.setting("privacy").optBoolean("hidden")
     var query by rememberSaveable { mutableStateOf("") }
@@ -168,6 +168,7 @@ internal fun TransactionPage(ledger: Ledger, revision: Long, reviewFilter: Boole
                     }
                 }
             }
+            item { Action("Add transaction", onClick = onAdd) }
             if (filtered.isEmpty()) item { Panel { Muted(if (rows.isEmpty()) "No transactions yet." else "No transactions match these filters.") } }
             items(filtered, key = { it.text("_id") }) { row -> TransactionRow(row, hidden) { edit(row) } }
         }

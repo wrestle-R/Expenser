@@ -5,6 +5,10 @@ package com.rdp.expenser.lite
 import android.content.Intent
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.background
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardActions
@@ -137,7 +141,7 @@ internal fun ExpenserRoot(activity: MainActivity, incoming: Intent?, clear: () -
     val revision by data.revision.collectAsState()
     val owner = remember(revision) { app.remote.owner() ?: DEVICE_OWNER }
     val ledger = remember(owner) { Ledger(activity, owner) }
-    var page by rememberSaveable { mutableStateOf("Start") }
+    var page by rememberSaveable { mutableStateOf("Sign in") }
     var history by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
     var reviewFilter by rememberSaveable { mutableStateOf(false) }
     var editor by rememberSaveable { mutableStateOf<String?>(null) }
@@ -175,7 +179,7 @@ internal fun ExpenserRoot(activity: MainActivity, incoming: Intent?, clear: () -
         if (owner != DEVICE_OWNER) {
             if (page in listOf("Start", "Sign in", "Create account")) selectTab("Home")
             SyncWorker.enqueue(activity)
-        } else if (page == "Start" && ledger.setting("start").optBoolean("local")) {
+        } else if (page == "Sign in" && ledger.setting("start").optBoolean("local")) {
             page = "Home"
         }
         refreshWidgets(activity)
@@ -201,7 +205,7 @@ internal fun ExpenserRoot(activity: MainActivity, incoming: Intent?, clear: () -
         clear()
     }
 
-    BackHandler(page !in supportedTabs && page != "Start") { back() }
+    BackHandler(page !in supportedTabs && history.isNotEmpty()) { back() }
 
     SideEffect {
         androidx.core.view.WindowCompat.getInsetsController(activity.window, activity.window.decorView).apply {
@@ -214,11 +218,11 @@ internal fun ExpenserRoot(activity: MainActivity, incoming: Intent?, clear: () -
         val rootPage = page in supportedTabs
         Scaffold(
             topBar = {
-                if (page != "Start") {
+                if (!rootPage && page !in listOf("Start", "Sign in", "Create account")) {
                     TopAppBar(
                         title = { Text(when (page) {
-                            "Home" -> "Expenser"
-                            "Transactions" -> "Activity"
+                            "Add transaction" -> "Add Transaction"
+                            "Add workflow", "Edit workflow" -> "Add Workflow"
                             else -> if (page == "Edit transaction" &&
                                 editor?.let { JSONObject(it).text("reviewStatus") } == "needs_category") "Add a category" else page
                         }, fontWeight = FontWeight.SemiBold) },
@@ -235,36 +239,16 @@ internal fun ExpenserRoot(activity: MainActivity, incoming: Intent?, clear: () -
                                 }
                             }
                         },
-                        colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background)
+                        colors = TopAppBarDefaults.topAppBarColors(containerColor = expoColors.card)
                     )
                 }
             },
             bottomBar = {
-                if (rootPage) NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
-                    for (tab in tabs) {
-                        val icon = when (tab) {
-                            "Home" -> Icons.Outlined.Home
-                            "Transactions" -> Icons.AutoMirrored.Outlined.List
-                            "Workflows" -> Icons.Outlined.Bolt
-                            "Analysis" -> Icons.Outlined.BarChart
-                            else -> Icons.Outlined.Person
-                        }
-                        NavigationBarItem(selected = page == tab, onClick = { selectTab(tab) },
-                            icon = { Icon(icon, tab) }, label = { Text(if (tab == "Transactions") "Activity" else tab) })
-                    }
-                }
-            },
-            floatingActionButton = {
-                if (page == "Home" || page == "Transactions") {
-                    FloatingActionButton(onClick = { open("Add transaction") }) {
-                        Icon(Icons.Outlined.Add, "Add transaction")
-                    }
-                }
+                if (rootPage) ExpoTabBar(tabs, page, ::selectTab)
             },
             snackbarHost = { SnackbarHost(snack) }
         ) { inset ->
-            val addActionSpace = if (page == "Home" || page == "Transactions") 76.dp else 0.dp
-            Box(Modifier.fillMaxSize().padding(inset).padding(bottom = addActionSpace).imePadding()) {
+            Box(Modifier.fillMaxSize().padding(inset).imePadding()) {
                 val go: (String) -> Unit = { open(it) }
                 val original = remember(editor) { editor?.let { JSONObject(it) } }
                 val workflow = remember(draftWorkflow) { draftWorkflow?.let { JSONObject(it) } }
@@ -274,9 +258,9 @@ internal fun ExpenserRoot(activity: MainActivity, incoming: Intent?, clear: () -
                             ledger.setting("start", json("local" to true))
                             selectTab("Home")
                         }, { message = it }, { selectTab("Home") })
-                        "Home" -> HomePage(ledger, revision, go, { open("Edit transaction", it) },
-                            { open("Add transaction", workflow = it) })
-                        "Transactions" -> TransactionPage(ledger, revision, reviewFilter, { open("Edit transaction", it) })
+                        "Home" -> HomePage(ledger, revision, go, { open("Add transaction", workflow = it) })
+                        "Transactions" -> TransactionPage(ledger, revision, reviewFilter, { open("Edit transaction", it) },
+                            onAdd = { open("Add transaction") })
                         "Workflows" -> WorkflowPage(ledger, revision, go, { open("Edit workflow", it) },
                             { open("Add transaction", workflow = it) })
                         "Analysis" -> AnalysisPage(ledger, revision) { open("Needs category") }
@@ -312,6 +296,35 @@ internal fun ExpenserRoot(activity: MainActivity, incoming: Intent?, clear: () -
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun ExpoTabBar(tabs: List<String>, selected: String, go: (String) -> Unit) {
+    val colors = expoColors
+    Column(Modifier.fillMaxWidth().background(colors.card)) {
+        HorizontalDivider(color = colors.border)
+        Row(Modifier.fillMaxWidth().heightIn(min = 60.dp).selectableGroup()) {
+            for (tab in tabs) {
+                val active = tab == selected
+                val icon = when (tab) {
+                    "Home" -> "home"
+                    "Transactions" -> "card"
+                    "Workflows" -> "flash"
+                    "Analysis" -> "pie-chart"
+                    else -> "person"
+                }
+                val content = if (active) colors.tint else colors.muted
+                Column(Modifier.weight(1f).align(Alignment.CenterVertically)
+                    .selectable(selected = active, role = Role.Tab, onClick = { go(tab) })
+                    .padding(vertical = 5.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    ExpoIcon(if (active) icon else "$icon-outline", 24, content)
+                    Spacer(Modifier.height(3.dp))
+                    ExpoText(tab, 10, content, FontWeight.Medium)
+                }
+            }
+        }
+        Spacer(Modifier.windowInsetsBottomHeight(WindowInsets.navigationBars))
     }
 }
 

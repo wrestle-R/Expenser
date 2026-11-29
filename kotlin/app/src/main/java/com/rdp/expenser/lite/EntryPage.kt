@@ -356,8 +356,17 @@ internal fun EntryPage(ledger: Ledger, revision: Long, workflow: Boolean, origin
 
 @Composable
 internal fun TransactionEditor(ledger: Ledger, revision: Long, original: JSONObject, close: () -> Unit, delete: () -> Unit) {
-    val colors = expoColors
     val review = original.text("reviewStatus") == "needs_category"
+    ExpoDialog(if (review) "Choose a Category" else "Edit Transaction",
+        if (review) "Categorize this bank import. The description is optional." else "Update the transaction details.",
+        close) {
+        EntryPage(ledger, revision, false, original, null, close, delete)
+    }
+}
+
+@Composable
+internal fun ExpoDialog(title: String, subtitle: String, close: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+    val colors = expoColors
     val isDark = colors.background.luminance() < .5f
     Dialog(onDismissRequest = close,
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
@@ -372,13 +381,12 @@ internal fun TransactionEditor(ledger: Ledger, revision: Long, original: JSONObj
                 ExpoCard(Modifier.widthIn(max = 520.dp), radius = 20, padding = PaddingValues(20.dp)) {
                     Row(Modifier.fillMaxWidth().padding(bottom = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            ExpoText(if (review) "Choose a Category" else "Edit Transaction", 18, weight = FontWeight.Bold)
-                            ExpoText(if (review) "Categorize this bank import. The description is optional."
-                                else "Update the transaction details.", 12, colors.muted)
+                            ExpoText(title, 18, weight = FontWeight.Bold)
+                            ExpoText(subtitle, 12, colors.muted)
                         }
                         ExpoIconButton("close", "Close", close, 24, colors.muted)
                     }
-                    EntryPage(ledger, revision, false, original, null, close, delete)
+                    content()
                 }
             }
         }

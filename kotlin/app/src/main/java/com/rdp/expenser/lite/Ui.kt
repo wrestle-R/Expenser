@@ -224,7 +224,7 @@ internal fun ExpenserRoot(activity: MainActivity, incoming: Intent?, clear: () -
         val rootPage = displayPage in supportedTabs
         Scaffold(
             topBar = {
-                if (!rootPage && page !in listOf("Sign in", "Create account")) {
+                if (!rootPage && page !in listOf("Sign in", "Create account", "SMS review")) {
                     TopAppBar(
                         title = { Text(when (page) {
                             "Add transaction" -> "Add Transaction"
@@ -280,9 +280,7 @@ internal fun ExpenserRoot(activity: MainActivity, incoming: Intent?, clear: () -
                             selectTab("Sign in")
                         }) { message = it }
                         "Bank SMS import" -> SmsPage(ledger, revision, go) { message = it }
-                        "SMS review" -> ReviewPage(ledger, revision) {
-                            open("Add transaction", workflow = it)
-                        }
+                        "SMS review" -> ReviewPage(ledger, revision, ::back)
                         "Categories" -> CategoryPage(ledger, revision)
                         "Balances" -> BalancePage(ledger, revision)
                         "Your profile" -> AccountPage(ledger, revision)

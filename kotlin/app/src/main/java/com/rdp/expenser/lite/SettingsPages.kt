@@ -12,6 +12,9 @@ import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.border
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -34,6 +37,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import java.time.Instant
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.Dispatchers
@@ -402,35 +407,131 @@ internal fun SmsPage(ledger: Ledger, revision: Long, go: (String) -> Unit, feedb
 }
 
 @Composable
-internal fun ReviewPage(ledger: Ledger, revision: Long, add: (JSONObject) -> Unit) {
+internal fun ReviewPage(ledger: Ledger, revision: Long, close: () -> Unit) {
     val reviews = remember(ledger, revision) { ledger.data.list(ledger.owner, "reviews").asReversed() }
+    val colors = expoColors
     var discard by remember { mutableStateOf<JSONObject?>(null) }
-    PageBody {
-        if (reviews.isEmpty()) Panel {
-            Heading("No messages to review")
-            Muted("Messages that need manual attention will appear here.")
-        }
-        for (row in reviews) Panel {
-            val id = row.text("_id")
-            val retrying = ledger.data.get(ledger.owner, "sms", id)?.optBoolean("done") == false
-            Heading(row.text("summary").take(160).ifBlank { "Bank message" })
-            Muted(row.text("message"))
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = { add(row) }, enabled = !retrying) { Text("Add transaction") }
-                if (row.has("envelope") && smsEnabled(ledger.app, ledger.owner)) {
-                    TextButton(onClick = {
-                        ledger.data.retryMessage(ledger.owner, id)
-                        SyncWorker.enqueue(ledger.app)
-                    }, enabled = !retrying) { Text(if (retrying) "Waiting to retry" else "Retry parsing") }
-                }
-                TextButton(onClick = { discard = row }, enabled = !retrying) { Text("Dismiss") }
+    var selected by rememberSaveable { mutableStateOf<String?>(null) }
+    val retryable = reviews.count { it.has("envelope") && it.text("sourceKey").isNotBlank() }
+    Column {
+        Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 16.dp, top = 12.dp, bottom = 12.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            ExpoIconButton("close", "Close notification review", close, 24)
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                ExpoText("Notification Review", 22, weight = FontWeight.Bold)
+                ExpoText("${reviews.size} to review · $retryable retryable", 12, colors.muted)
             }
         }
+        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 32.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            if (reviews.isEmpty()) item {
+                ExpoCard(padding = PaddingValues(28.dp)) {
+                    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+                        ExpoIcon("checkmark-circle-outline", 40, colors.success)
+                        ExpoText("Nothing needs review", 17, weight = FontWeight.Bold, modifier = Modifier.padding(top = 12.dp))
+                        ExpoText("Uncertain transaction messages will appear here instead of being discarded.",
+                            color = colors.muted, align = androidx.compose.ui.text.style.TextAlign.Center,
+                            modifier = Modifier.padding(top = 6.dp))
+                    }
+                }
+            }
+            items(reviews, key = { it.text("_id") }) { row ->
+                ExpoCard {
+                    val id = row.text("_id")
+                    val retrying = ledger.data.get(ledger.owner, "sms", id)?.optBoolean("done") == false
+                    val sender = row.text("bankName").ifBlank { row.text("sender") }.ifBlank {
+                        row.optJSONObject("envelope")?.text("sender").orEmpty().ifBlank { "Bank message" }
+                    }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            ExpoText(sender, 16, weight = FontWeight.Bold)
+                            val kind = row.text("eventType").replace('_', ' ').ifBlank { "Needs review" }
+                            ExpoText("$kind · ${row.text("parser").ifBlank { "local" }}", 12, colors.muted)
+                        }
+                        if (!row.isNull("amount")) ExpoText(money(row.number("amount")), weight = FontWeight.Bold)
+                    }
+                    ExpoText(row.text("summary").ifBlank { "Bank message" }, modifier = Modifier.padding(top = 12.dp))
+                    if (row.text("failureReason").isNotBlank()) ExpoText(row.text("failureReason"), 12, colors.warning,
+                        modifier = Modifier.padding(top = 8.dp))
+                    if (row.text("message").isNotBlank()) ExpoText(row.text("message"), 12, colors.muted,
+                        lines = 3, modifier = Modifier.padding(top = 8.dp))
+                    FlowRow(Modifier.padding(top = 14.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        ExpoButton("Add transaction", { selected = id }, horizontal = 12, enabled = !retrying)
+                        ExpoButton(if (retrying) "Waiting to retry" else "Retry", {
+                            ledger.data.retryMessage(ledger.owner, id)
+                            SyncWorker.enqueue(ledger.app)
+                        }, horizontal = 12, outlined = true,
+                            enabled = !retrying && row.has("envelope") && smsEnabled(ledger.app, ledger.owner))
+                        TextButton(onClick = { discard = row }, enabled = !retrying) {
+                            ExpoText("Dismiss", color = colors.error, weight = FontWeight.SemiBold)
+                        }
+                    }
+                }
+            }
+        }
+    }
+    reviews.find { it.text("_id") == selected }?.let { row ->
+        key(selected) { ConvertMessage(ledger, row) { selected = null } }
     }
     discard?.let { row ->
         Confirm("Dismiss this message?", "Remove it from manual review.", "Dismiss", { discard = null }) {
             ledger.data.remove(ledger.owner, "reviews", row.text("_id"))
             discard = null
+        }
+    }
+}
+
+@Composable
+private fun ConvertMessage(ledger: Ledger, row: JSONObject, close: () -> Unit) {
+    val colors = expoColors
+    val credit = Regex("credit|refund|reversal|lien_removed", RegexOption.IGNORE_CASE).containsMatchIn(row.text("eventType"))
+    var type by rememberSaveable { mutableStateOf(if (credit) "income" else "expense") }
+    var amount by rememberSaveable { mutableStateOf(row.text("amount")) }
+    var description by rememberSaveable { mutableStateOf(row.text("summary")) }
+    var category by rememberSaveable { mutableStateOf("") }
+    var error by rememberSaveable { mutableStateOf("") }
+    ExpoDialog("Add transaction", "Check the details before saving.", close) {
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                for (option in listOf("expense", "income")) {
+                    val active = option == type
+                    ExpoButton(option.titleCase(), { type = option }, Modifier.weight(1f),
+                        tint = if (active) colors.primary else colors.secondary,
+                        foreground = if (active) colors.foreground else colors.text)
+                }
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                ExpoText("Amount", 13, colors.muted, FontWeight.SemiBold)
+                ExpoInput(amount, { amount = it }, "0.00", label = "Amount", radius = 10, padding = PaddingValues(12.dp),
+                    options = KeyboardOptions(keyboardType = KeyboardType.Decimal))
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                ExpoText("Description (optional)", 13, colors.muted, FontWeight.SemiBold)
+                ExpoInput(description, { description = it }, "What was this for?",
+                    label = "Description (optional)", radius = 10, padding = PaddingValues(12.dp))
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                ExpoText("Category", 13, colors.muted, FontWeight.SemiBold)
+                ExpoInput(category, { category = it }, "e.g. Food", label = "Category", radius = 10, padding = PaddingValues(12.dp))
+            }
+            if (error.isNotBlank()) ExpoText(error, color = colors.error)
+            ExpoButton("Save transaction", {
+                val value = amount.trim().toDoubleOrNull()
+                if (value == null || !value.isFinite() || value <= 0 || value > 1e12) error = "Enter a valid amount."
+                else if (category.isBlank()) error = "Enter a category."
+                else {
+                    val date = sequenceOf(row.text("occurredAt"), row.text("capturedAt"))
+                        .firstOrNull { runCatching { Instant.parse(it) }.isSuccess } ?: Instant.now().toString()
+                    val payload = json("type" to type, "amount" to value, "description" to description.trim().take(200),
+                        "category" to category.trim().take(80), "paymentMethod" to "bank", "splitAmount" to 0,
+                        "date" to date, "importSource" to "sms_notification",
+                        "importSourceKey" to row.text("sourceKey").ifBlank { row.text("_id") },
+                        "importedAccountSuffix" to row.opt("accountSuffix"), "importedBankConfidence" to row.opt("confidence"))
+                    ledger.save("transactions", payload, reviewId = row.text("_id"))
+                    close()
+                }
+            }, Modifier.fillMaxWidth(), radius = 12, size = 16, vertical = 14)
         }
     }
 }

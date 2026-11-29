@@ -46,6 +46,7 @@ private val glyphs = mapOf(
     "cloud-offline-outline" to 0xf25b,
     "close" to 0xf24a,
     "checkmark" to 0xf21d,
+    "checkmark-circle-outline" to 0xf21f,
     "checkmark-circle" to 0xf21e,
     "trash-outline" to 0xf5f6,
     "create-outline" to 0xf293,

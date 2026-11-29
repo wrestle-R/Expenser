@@ -389,7 +389,18 @@ internal fun ExpoModal(close: () -> Unit, maxWidth: Int = 520, padding: Int = 20
     Dialog(onDismissRequest = close,
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         val window = (androidx.compose.ui.platform.LocalView.current.parent as? androidx.compose.ui.window.DialogWindowProvider)?.window
-        SideEffect { window?.setDimAmount(0f) }
+        SideEffect {
+            if (window != null) {
+                window.setDimAmount(0f)
+                window.statusBarColor = android.graphics.Color.TRANSPARENT
+                window.navigationBarColor = android.graphics.Color.TRANSPARENT
+                if (android.os.Build.VERSION.SDK_INT >= 29) window.isNavigationBarContrastEnforced = false
+                androidx.core.view.WindowCompat.getInsetsController(window, window.decorView).apply {
+                    isAppearanceLightStatusBars = !isDark
+                    isAppearanceLightNavigationBars = !isDark
+                }
+            }
+        }
         BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             val gutter = if (this.maxWidth < 380.dp) 12.dp else 20.dp
             Box(Modifier.fillMaxSize().background(if (isDark) Color.Black.copy(alpha = .74f) else Color(0x700f172a))

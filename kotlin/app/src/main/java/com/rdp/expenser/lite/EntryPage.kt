@@ -368,27 +368,36 @@ internal fun TransactionEditor(ledger: Ledger, revision: Long, original: JSONObj
 internal fun ExpoDialog(title: String, subtitle: String, close: () -> Unit, maxWidth: Int = 520,
     showClose: Boolean = true, titleSize: Int = 18, content: @Composable ColumnScope.() -> Unit) {
     val colors = expoColors
+    ExpoModal(close, maxWidth) {
+        Row(Modifier.fillMaxWidth().padding(bottom = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                ExpoText(title, titleSize, weight = FontWeight.Bold)
+                if (subtitle.isNotBlank()) ExpoText(subtitle, 13, colors.muted)
+            }
+            if (showClose) ExpoIconButton("close", "Close", close, 24, colors.muted)
+        }
+        content()
+    }
+}
+
+@Composable
+internal fun ExpoModal(close: () -> Unit, maxWidth: Int = 520, padding: Int = 20,
+    content: @Composable ColumnScope.() -> Unit) {
+    val colors = expoColors
     val isDark = colors.background.luminance() < .5f
+    val cardWidth = maxWidth.dp
     Dialog(onDismissRequest = close,
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         val window = (androidx.compose.ui.platform.LocalView.current.parent as? androidx.compose.ui.window.DialogWindowProvider)?.window
         SideEffect { window?.setDimAmount(0f) }
         BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             val gutter = if (maxWidth < 380.dp) 12.dp else 20.dp
-            Box(Modifier.fillMaxSize().background(if (isDark) Color.Black.copy(alpha = .74f) else Color(0x70101a2a))
+            Box(Modifier.fillMaxSize().background(if (isDark) Color.Black.copy(alpha = .74f) else Color(0x700f172a))
                 .clickable(role = Role.Button, onClick = close).semantics { contentDescription = "Close modal" })
             Box(Modifier.fillMaxSize().safeDrawingPadding().imePadding().padding(horizontal = gutter, vertical = 12.dp),
                 contentAlignment = Alignment.Center) {
-                ExpoCard(Modifier.widthIn(max = maxWidth.dp), radius = 20, padding = PaddingValues(20.dp)) {
-                    Row(Modifier.fillMaxWidth().padding(bottom = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            ExpoText(title, titleSize, weight = FontWeight.Bold)
-                            if (subtitle.isNotBlank()) ExpoText(subtitle, 13, colors.muted)
-                        }
-                        if (showClose) ExpoIconButton("close", "Close", close, 24, colors.muted)
-                    }
-                    content()
-                }
+                ExpoCard(Modifier.widthIn(max = cardWidth), radius = 20, padding = PaddingValues(padding.dp),
+                    content = content)
             }
         }
     }

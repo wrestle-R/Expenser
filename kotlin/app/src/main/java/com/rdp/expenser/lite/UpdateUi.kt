@@ -3,11 +3,12 @@ package com.rdp.expenser.lite
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.SystemUpdate
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
@@ -30,28 +31,79 @@ internal fun UpdatePrompt(activity: MainActivity, revision: Long, onPage: Boolea
         delay(2000)
         withContext(Dispatchers.IO) { runCatching { updater.check(false) } }
     }
+    val colors = expoColors
     if (notes != null) {
-        AlertDialog(onDismissRequest = { updater.markNotesRead(notes) },
-            title = { Text("What’s new in ${notes.version}") },
-            text = {
-                Column(Modifier.heightIn(max = 240.dp).verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    notes.notes.forEach { ReleaseNote(it) }
-                    if (notes.notes.isEmpty()) Muted("Expenser is up to date.")
-                }
-            },
-            confirmButton = { Action("Done") { updater.markNotesRead(notes) } })
+        val close = { updater.markNotesRead(notes) }
+        ExpoModal(close, maxWidth = 380, padding = 24) {
+            ExpoText("What’s new in ${notes.version}", 20, weight = FontWeight.Bold)
+            Column(Modifier.padding(vertical = 12.dp).heightIn(max = 240.dp).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                notes.notes.forEach { ReleaseNote(it) }
+                if (notes.notes.isEmpty()) ExpoText("Expenser is up to date.", color = colors.muted)
+            }
+            ExpoButton("Done", close, Modifier.fillMaxWidth().heightIn(min = 48.dp), radius = 12, size = 15)
+        }
     } else if (candidate != null && !onPage && !downloadActive && candidate.code != notified) {
+        val state = updater.status()?.takeIf { it.optInt("code") == candidate.code }?.text("state")
+        val ready = state == "ready"
+        val needsPermission = ready && !updater.canInstall()
         val close = {
             notified = candidate.code
             updater.remindLater(candidate)
         }
-        AlertDialog(onDismissRequest = close,
-            icon = { Icon(Icons.Outlined.SystemUpdate, null) },
-            title = { Text(if (updater.status()?.text("state") == "ready") "Ready to install" else "Update available") },
-            text = { Muted(updater.summary()) },
-            confirmButton = { Button(onClick = { close(); see() }) { Text("View update") } },
-            dismissButton = { TextButton(onClick = close) { Text("Later") } })
+        val title = when {
+            needsPermission -> "Allow installation"
+            ready -> "Ready to install"
+            else -> "Update available"
+        }
+        val description = when {
+            needsPermission -> "Allow installs from Expenser in Android settings, then return and tap Install."
+            ready -> "Android will ask you to confirm the installation."
+            else -> "Download in Expenser, then confirm the install in Android."
+        }
+        val action = when {
+            needsPermission -> "Installation settings"
+            ready -> "Install update"
+            updater.hasPartial(candidate) -> "Resume download"
+            state == "retry" -> "Retry download"
+            else -> "Download update"
+        }
+        val proceed = {
+            close()
+            if (!ready) updater.start(candidate)
+            see()
+        }
+        ExpoModal(close, maxWidth = 360) {
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.Top) {
+                ExpoIcon(when {
+                    needsPermission -> "shield-outline"
+                    ready -> "checkmark-circle-outline"
+                    else -> "download-outline"
+                }, 23, when {
+                    needsPermission -> colors.warning
+                    ready -> colors.success
+                    else -> colors.text
+                })
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    ExpoText(title, 20, weight = FontWeight.Bold)
+                    ExpoText("Expenser ${candidate.version}", 13, colors.muted)
+                }
+            }
+            ExpoText(description, 15, modifier = Modifier.padding(vertical = 14.dp))
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                if (maxWidth >= 300.dp && LocalDensity.current.fontScale < 1.3f) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        ExpoButton("Later", close, Modifier.weight(1f).heightIn(min = 48.dp), size = 15,
+                            tint = colors.secondary, foreground = colors.text)
+                        ExpoButton(action, proceed, Modifier.weight(2f).heightIn(min = 48.dp), size = 15)
+                    }
+                } else Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ExpoButton(action, proceed, Modifier.fillMaxWidth().heightIn(min = 48.dp), size = 15)
+                    ExpoButton("Later", close, Modifier.fillMaxWidth().heightIn(min = 48.dp), size = 15,
+                        tint = colors.secondary, foreground = colors.text)
+                }
+            }
+        }
     }
 }
 
@@ -181,7 +233,7 @@ internal fun UpdatePage(activity: MainActivity, revision: Long) {
 @Composable
 private fun ReleaseNote(note: String) {
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Muted("•")
-        Muted(note)
+        ExpoText("•", 15)
+        ExpoText(note, 15, modifier = Modifier.weight(1f))
     }
 }

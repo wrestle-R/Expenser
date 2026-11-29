@@ -26,6 +26,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -50,7 +52,7 @@ internal fun paymentName(method: String) = when(method) {
 internal fun money(value: Double): String = NumberFormat.getCurrencyInstance(Locale.forLanguageTag("en-IN")).apply {
     maximumFractionDigits = 2
     minimumFractionDigits = 0
-}.format(value)
+}.format(if (value == 0.0) 0.0 else value)
 internal fun JSONObject.label(): String = text("description").ifBlank { text("category") }.ifBlank { "Transaction" }
 internal fun JSONObject.day(): LocalDate? =
     runCatching { Instant.parse(text("date")).atZone(ZoneId.systemDefault()).toLocalDate() }.getOrNull()
@@ -82,7 +84,10 @@ internal class Ledger(val activity: MainActivity, val owner: String) {
         ((defaultCategories[type] ?: emptyList()) + data.list(owner, "categories")
             .filter { it.text("type") == type }.map { it.text("name") }).distinct()
     fun setting(key: String) = data.get(owner, "settings", key) ?: JSONObject()
-    fun setting(key: String, value: JSONObject) = data.put(owner, "settings", key, value)
+    fun setting(key: String, value: JSONObject) {
+        data.put(owner, "settings", key, value)
+        if (key == "privacy") refreshWidgets(app)
+    }
 
     fun save(table: String, source: JSONObject, existing: JSONObject? = null,
         patch: JSONObject = source) {
@@ -132,7 +137,8 @@ internal fun ExpenserRoot(activity: MainActivity, incoming: Intent?, clear: () -
     val owner = remember(revision) { app.remote.owner() ?: DEVICE_OWNER }
     val ledger = remember(owner) { Ledger(activity, owner) }
     var page by rememberSaveable { mutableStateOf("Start") }
-    var backTo by rememberSaveable { mutableStateOf("Home") }
+    var history by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
+    var reviewFilter by rememberSaveable { mutableStateOf(false) }
     var editor by rememberSaveable { mutableStateOf<String?>(null) }
     var draftWorkflow by rememberSaveable { mutableStateOf<String?>(null) }
     var theme by remember(revision, owner) { mutableStateOf(ledger.setting("theme").text("mode")) }
@@ -142,23 +148,30 @@ internal fun ExpenserRoot(activity: MainActivity, incoming: Intent?, clear: () -
     val scope = rememberCoroutineScope()
 
     fun open(route: String, item: JSONObject? = null, workflow: JSONObject? = null) {
-        backTo = if (page in supportedTabs || page in listOf("Bank SMS import", "SMS review")) page else "Home"
+        val next = if (route == "Needs category") "Transactions" else route
+        if (page != next) history = ArrayList(history + page)
+        if (next == "Transactions") reviewFilter = route == "Needs category"
         editor = item?.toString()
         draftWorkflow = workflow?.toString()
-        page = route
+        page = next
     }
 
     fun back() {
-        page = when (page) {
-            "Create account" -> "Sign in"
-            "Sign in" -> "Start"
-            else -> backTo
-        }
+        page = history.lastOrNull() ?: "Home"
+        if (history.isNotEmpty()) history = ArrayList(history.dropLast(1))
+    }
+
+    fun selectTab(tab: String) {
+        history = arrayListOf()
+        reviewFilter = false
+        editor = null
+        draftWorkflow = null
+        page = tab
     }
 
     LaunchedEffect(owner) {
         if (owner != DEVICE_OWNER) {
-            if (page in listOf("Start", "Sign in", "Create account")) page = "Home"
+            if (page in listOf("Start", "Sign in", "Create account")) selectTab("Home")
             SyncWorker.enqueue(activity)
         } else if (page == "Start" && ledger.setting("start").optBoolean("local")) {
             page = "Home"
@@ -175,7 +188,7 @@ internal fun ExpenserRoot(activity: MainActivity, incoming: Intent?, clear: () -
         val intent = incoming ?: return@LaunchedEffect
         if (intent.data?.host == "sign-in") {
             val signedIn = runCatching { withContext(Dispatchers.IO) { app.remote.finishGoogle(intent.data!!) } }.getOrDefault(false)
-            if (!signedIn) message = "Google sign-in could not be completed." else page = "Home"
+            if (!signedIn) message = "Google sign-in could not be completed." else selectTab("Home")
         }
         if (intent.getStringExtra("owner") == owner) {
             intent.getStringExtra("transaction")?.let { id ->
@@ -188,24 +201,28 @@ internal fun ExpenserRoot(activity: MainActivity, incoming: Intent?, clear: () -
 
     BackHandler(page !in supportedTabs && page != "Start") { back() }
 
+    SideEffect {
+        androidx.core.view.WindowCompat.getInsetsController(activity.window, activity.window.decorView).apply {
+            isAppearanceLightStatusBars = !isDark
+            isAppearanceLightNavigationBars = !isDark
+        }
+    }
     MaterialTheme(colorScheme = if (isDark) dark else light) {
         val tabs = ledger.setting("tabs").optJSONArray("items").strings().ifEmpty { supportedTabs }
         val rootPage = page in supportedTabs
         Scaffold(
             topBar = {
-                if (page !in listOf("Start", "Sign in", "Create account")) {
+                if (page != "Start") {
                     TopAppBar(
-                        title = { Text(if (page == "Home") "Expenser" else page, fontWeight = FontWeight.SemiBold) },
+                        title = { Text(when (page) {
+                            "Home" -> "Expenser"
+                            "Transactions" -> "Activity"
+                            else -> if (page == "Edit transaction" &&
+                                editor?.let { JSONObject(it).text("reviewStatus") } == "needs_category") "Add a category" else page
+                        }, fontWeight = FontWeight.SemiBold) },
                         navigationIcon = {
                             if (!rootPage) IconButton(onClick = ::back) {
                                 Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Back")
-                            }
-                        },
-                        actions = {
-                            if (page == "Home") {
-                                IconButton(onClick = { open("Add transaction") }) {
-                                    Icon(Icons.Outlined.Add, "Add transaction")
-                                }
                             }
                         },
                         colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background)
@@ -222,8 +239,15 @@ internal fun ExpenserRoot(activity: MainActivity, incoming: Intent?, clear: () -
                             "Analysis" -> Icons.Outlined.BarChart
                             else -> Icons.Outlined.Person
                         }
-                        NavigationBarItem(selected = page == tab, onClick = { page = tab },
+                        NavigationBarItem(selected = page == tab, onClick = { selectTab(tab) },
                             icon = { Icon(icon, tab) }, label = { Text(if (tab == "Transactions") "Activity" else tab) })
+                    }
+                }
+            },
+            floatingActionButton = {
+                if (page == "Home" || page == "Transactions") {
+                    FloatingActionButton(onClick = { open("Add transaction") }) {
+                        Icon(Icons.Outlined.Add, "Add transaction")
                     }
                 }
             },
@@ -237,20 +261,20 @@ internal fun ExpenserRoot(activity: MainActivity, incoming: Intent?, clear: () -
                     when (page) {
                         "Start", "Sign in", "Create account" -> AuthPage(page, ledger, go, {
                             ledger.setting("start", json("local" to true))
-                            page = "Home"
-                        }, { message = it }, { page = "Home" })
+                            selectTab("Home")
+                        }, { message = it }, { selectTab("Home") })
                         "Home" -> HomePage(ledger, revision, go, { open("Edit transaction", it) },
                             { open("Add transaction", workflow = it) })
-                        "Transactions" -> TransactionPage(ledger, revision, go, { open("Edit transaction", it) })
+                        "Transactions" -> TransactionPage(ledger, revision, reviewFilter, { open("Edit transaction", it) })
                         "Workflows" -> WorkflowPage(ledger, revision, go, { open("Edit workflow", it) },
                             { open("Add transaction", workflow = it) })
-                        "Analysis" -> AnalysisPage(ledger, revision)
+                        "Analysis" -> AnalysisPage(ledger, revision) { open("Needs category") }
                         "Profile" -> ProfilePage(ledger, revision, go, theme, { mode ->
                             theme = mode
                             ledger.setting("theme", json("mode" to mode))
                         }, {
                             app.remote.signOut()
-                            page = "Start"
+                            selectTab("Start")
                         })
                         "Bank SMS import" -> SmsPage(ledger, revision, go) { message = it }
                         "SMS review" -> ReviewPage(ledger, revision) {
@@ -290,7 +314,8 @@ internal fun Panel(content: @Composable ColumnScope.() -> Unit) {
 }
 
 @Composable
-internal fun Heading(text: String) = Text(text, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+internal fun Heading(text: String) = Text(text, modifier = Modifier.semantics { heading() },
+    style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
 
 @Composable
 internal fun Muted(text: String) =
@@ -305,13 +330,26 @@ internal fun OptionField(label: String, selected: String, options: List<String>,
     var expanded by remember { mutableStateOf(false) }
     ExposedDropdownMenuBox(expanded = expanded, onExpandedChange = { expanded = it }) {
         OutlinedTextField(
-            value = selected, onValueChange = {}, label = { Text(label) }, readOnly = true,
+            value = selected, onValueChange = {}, label = { Text(label) }, readOnly = true, singleLine = true,
             trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded) },
             modifier = Modifier.menuAnchor(MenuAnchorType.PrimaryNotEditable).fillMaxWidth()
         )
         ExposedDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
             options.forEach { value ->
                 DropdownMenuItem(text = { Text(value) }, onClick = { expanded = false; onChoose(value) })
+            }
+        }
+    }
+}
+
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+internal fun ChoiceChips(label: String, selected: String, options: List<String>, choose: (String) -> Unit) {
+    Column {
+        if (label.isNotBlank()) Heading(label)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            for (option in options) {
+                FilterChip(selected = selected == option, onClick = { choose(option) }, label = { Text(option) })
             }
         }
     }
@@ -336,12 +374,12 @@ private fun AuthPage(page: String, ledger: Ledger, go: (String) -> Unit, local: 
     PageBody {
         Spacer(Modifier.height(24.dp))
         Icon(Icons.Outlined.AccountBalanceWallet, null, Modifier.size(36.dp))
-        Text(if (creating) "Create account" else "Expenser", style = MaterialTheme.typography.headlineLarge,
+        if (page == "Start") Text("Expenser", style = MaterialTheme.typography.headlineLarge,
             fontWeight = FontWeight.Bold)
         if (page == "Start") {
             Muted("Track spending and review bank transactions.")
             Action("Sign in") { go("Sign in") }
-            OutlinedButton(onClick = { go("Create account") }, modifier = Modifier.fillMaxWidth()) { Text("Create account") }
+            OutlinedButton(onClick = { go("Create account") }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Create account") }
             TextButton(onClick = local, modifier = Modifier.fillMaxWidth()) { Text("Continue on this device") }
         } else {
             Muted(if (creating) "Start with email and password." else "Sign in to sync your transactions across devices.")
@@ -351,6 +389,8 @@ private fun AuthPage(page: String, ledger: Ledger, go: (String) -> Unit, local: 
                 keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Email))
             OutlinedTextField(value = password, onValueChange = { password = it }, label = { Text("Password") },
                 modifier = Modifier.fillMaxWidth(), singleLine = true,
+                supportingText = if (creating) ({ Text("At least 6 characters") }) else null,
+                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Password),
                 visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
                 trailingIcon = { IconButton(onClick = { showPassword = !showPassword }) {
                     Icon(if (showPassword) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
@@ -389,8 +429,8 @@ private fun AuthPage(page: String, ledger: Ledger, go: (String) -> Unit, local: 
                         ledger.activity.startActivity(Intent(Intent.ACTION_VIEW, url))
                     }.onFailure { error = "Google sign-in could not open." }
                 }
-            }, modifier = Modifier.fillMaxWidth()) { Text("Continue with Google") }
-            TextButton(onClick = { go(if (creating) "Sign in" else "Create account") }) {
+            }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Continue with Google") }
+            TextButton(onClick = { go(if (creating) "Sign in" else "Create account") }, modifier = Modifier.fillMaxWidth()) {
                 Text(if (creating) "Already have an account? Sign in" else "Create an account")
             }
         }

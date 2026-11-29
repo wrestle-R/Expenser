@@ -74,13 +74,25 @@ internal class AppUpdater(private val app: ExpenserApp) {
     fun release(): NativeRelease? = data.get(UPDATE_OWNER, UPDATE_BUCKET, "release")?.let(NativeRelease::read)
     fun installedCode(): Long = installed.longVersionCode
     fun status(): JSONObject? = data.get(UPDATE_OWNER, UPDATE_BUCKET, "status")
+    fun lastChecked(): Long = data.get(UPDATE_OWNER, UPDATE_BUCKET, "last")?.optLong("at") ?: 0L
+    fun summary(): String {
+        val candidate = release()?.takeIf(::visible) ?: return ""
+        val state = status()?.takeIf { it.optInt("code") == candidate.code }?.text("state")
+        return when (state) {
+            "ready" -> "Ready to install · ${candidate.version}"
+            "downloading" -> "Download in progress"
+            "retry" -> "Download interrupted"
+            else -> "Version ${candidate.version} available"
+        }
+    }
+
     fun visible(candidate: NativeRelease): Boolean =
         candidate.code > installedCode() && data.get(UPDATE_OWNER, UPDATE_BUCKET, "skip")?.optInt("code") != candidate.code
 
     @Synchronized
     fun check(manual: Boolean): NativeRelease? {
         val before = release()
-        val last = data.get(UPDATE_OWNER, UPDATE_BUCKET, "last")?.optLong("at") ?: 0L
+        val last = lastChecked()
         if (!manual && System.currentTimeMillis() - last in 0 until CHECK_INTERVAL) return before
         val candidate = http.newCall(Request.Builder().url(BuildConfig.UPDATE_URL).build()).execute().use { res ->
             if (res.code == 404) null
@@ -93,9 +105,11 @@ internal class AppUpdater(private val app: ExpenserApp) {
         }
         if (candidate != null && candidate.code >= installedCode()) {
             data.put(UPDATE_OWNER, UPDATE_BUCKET, "release", candidate.toJson())
+        } else if (before != null && before.code > installedCode()) {
+            data.remove(UPDATE_OWNER, UPDATE_BUCKET, "release")
         }
         data.put(UPDATE_OWNER, UPDATE_BUCKET, "last", json("at" to System.currentTimeMillis()))
-        return candidate?.takeIf { it.code > installedCode() } ?: before?.takeIf { it.code > installedCode() }
+        return candidate?.takeIf { it.code > installedCode() }
     }
 
     fun work() = WorkManager.getInstance(app).getWorkInfosForUniqueWorkFlow(UPDATE_WORK)
@@ -119,6 +133,12 @@ internal class AppUpdater(private val app: ExpenserApp) {
         WorkManager.getInstance(app).enqueueUniqueWork(UPDATE_WORK, ExistingWorkPolicy.KEEP, request)
     }
 
+    fun pause() {
+        WorkManager.getInstance(app).cancelUniqueWork(UPDATE_WORK)
+    }
+
+    fun hasPartial(candidate: NativeRelease): Boolean = partial(candidate).length() in 1 until candidate.bytes
+
     fun skip(candidate: NativeRelease) {
         data.put(UPDATE_OWNER, UPDATE_BUCKET, "skip", json("code" to candidate.code))
     }
@@ -136,6 +156,7 @@ internal class AppUpdater(private val app: ExpenserApp) {
     }
 
     private fun file(candidate: NativeRelease) = File(files, "expenser-${candidate.code}.apk")
+    private fun partial(candidate: NativeRelease) = File(files, "expenser-${candidate.code}-${candidate.digest}.partial.apk")
     private fun matchingSigners(info: PackageInfo): Set<String> =
         info.signingInfo?.apkContentsSigners.orEmpty().map { it.toCharsString() }.toSet()
 
@@ -166,36 +187,54 @@ internal class AppUpdater(private val app: ExpenserApp) {
     fun download(candidate: NativeRelease, progress: (Int) -> Unit, stopped: () -> Boolean) {
         val target = file(candidate)
         if (target.isFile && runCatching { verify(target, candidate) }.isSuccess) return
-        val partial = File(files, "expenser-${candidate.code}.partial.apk")
+        val partial = partial(candidate)
+        if (partial.length() > candidate.bytes) partial.delete()
+        if (partial.length() != candidate.bytes) {
+            transfer(candidate, partial, progress, stopped)
+        }
+        if (stopped()) throw IOException("Download paused")
+        if (partial.length() != candidate.bytes) throw IOException("The download was interrupted")
         try {
-            http.newCall(Request.Builder().url(candidate.url).build()).execute().use { response ->
-                if (!response.isSuccessful || !trustedTransport(response.request.url)) throw IOException("Download unavailable")
-                val body = response.body ?: throw IOException("Empty download")
-                body.byteStream().use { input ->
-                    partial.outputStream().buffered().use { output ->
-                        var completed = 0L
-                        var lastProgress = -1
-                        val buffer = ByteArray(64 * 1024)
-                        while (!stopped()) {
-                            val count = input.read(buffer)
-                            if (count < 0) break
-                            completed += count
-                            if (completed > candidate.bytes) throw IOException("Download exceeds the expected size")
-                            output.write(buffer, 0, count)
-                            val current = (completed * 100 / candidate.bytes).toInt().coerceAtMost(99)
-                            if (current != lastProgress) {
-                                lastProgress = current
-                                progress(current)
-                            }
+            verify(partial, candidate)
+        } catch (error: IOException) {
+            partial.delete()
+            throw error
+        }
+        if (!partial.renameTo(target)) throw IOException("Could not save the verified update")
+    }
+
+    private fun transfer(candidate: NativeRelease, partial: File, progress: (Int) -> Unit, stopped: () -> Boolean) {
+        val offset = partial.length()
+        val request = Request.Builder().url(candidate.url).header("Accept-Encoding", "identity")
+        if (offset > 0) request.header("Range", "bytes=$offset-")
+        http.newCall(request.build()).execute().use { response ->
+            if (!response.isSuccessful || !trustedTransport(response.request.url)) throw IOException("Download unavailable")
+            val append = offset > 0 && response.code == 206
+            if (response.code == 206 &&
+                (!append || response.header("Content-Range") != "bytes $offset-${candidate.bytes - 1}/${candidate.bytes}")) {
+                partial.delete()
+                throw IOException("The server could not resume this download")
+            }
+            val body = response.body ?: throw IOException("Empty download")
+            body.byteStream().use { input ->
+                java.io.FileOutputStream(partial, append).buffered().use { output ->
+                    var completed = if (append) offset else 0L
+                    var lastProgress = -1
+                    val buffer = ByteArray(64 * 1024)
+                    while (!stopped()) {
+                        val count = input.read(buffer)
+                        if (count < 0) break
+                        completed += count
+                        if (completed > candidate.bytes) throw IOException("Download exceeds the expected size")
+                        output.write(buffer, 0, count)
+                        val current = (completed * 100 / candidate.bytes).toInt().coerceAtMost(99)
+                        if (current != lastProgress) {
+                            lastProgress = current
+                            progress(current)
                         }
                     }
                 }
             }
-            if (stopped()) throw IOException("Download interrupted")
-            verify(partial, candidate)
-            if (!partial.renameTo(target)) throw IOException("Could not save the verified update")
-        } finally {
-            partial.delete()
         }
     }
 

@@ -9,6 +9,9 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.work.WorkInfo
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -31,11 +34,11 @@ internal fun UpdatePrompt(activity: MainActivity, revision: Long, onPage: Boolea
             text = {
                 Column(Modifier.heightIn(max = 240.dp).verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    notes.notes.forEach { Muted("• $it") }
+                    notes.notes.forEach { ReleaseNote(it) }
                     if (notes.notes.isEmpty()) Muted("Expenser is up to date.")
                 }
             },
-            confirmButton = { TextButton(onClick = { updater.markNotesRead(notes) }) { Text("Done") } })
+            confirmButton = { Action("Done") { updater.markNotesRead(notes) } })
     } else if (candidate != null && !onPage && candidate.code != notified) {
         val close = {
             notified = candidate.code
@@ -43,8 +46,8 @@ internal fun UpdatePrompt(activity: MainActivity, revision: Long, onPage: Boolea
         }
         AlertDialog(onDismissRequest = close,
             icon = { Icon(Icons.Outlined.SystemUpdate, null) },
-            title = { Text("Update available") },
-            text = { Muted("Expenser ${candidate.version} is ready to download.") },
+            title = { Text(if (updater.status()?.text("state") == "ready") "Ready to install" else "Update available") },
+            text = { Muted(updater.summary()) },
             confirmButton = { TextButton(onClick = { close(); see() }) { Text("View update") } },
             dismissButton = { TextButton(onClick = close) { Text("Later") } })
     }
@@ -60,8 +63,16 @@ internal fun UpdatePage(activity: MainActivity, revision: Long) {
     val activeJob = release?.let { candidate -> jobs.find { !it.state.isFinished && "build.${candidate.code}" in it.tags } }
     var checking by remember { mutableStateOf(false) }
     var result by remember { mutableStateOf("") }
-    var permission by remember { mutableStateOf(false) }
+    var canInstall by remember { mutableStateOf(updater.canInstall()) }
+    DisposableEffect(activity) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) canInstall = updater.canInstall()
+        }
+        activity.lifecycle.addObserver(observer)
+        onDispose { activity.lifecycle.removeObserver(observer) }
+    }
     var working by remember { mutableStateOf(false) }
+    var skip by remember { mutableStateOf(false) }
 
     PageBody {
         Panel {
@@ -78,8 +89,18 @@ internal fun UpdatePage(activity: MainActivity, revision: Long) {
                         "Couldn't check for updates. Try again when connected."
                     } finally { checking = false }
                 }
-            }, modifier = Modifier.fillMaxWidth()) { Text(if (checking) "Checking for updates" else "Check for updates") }
-            if (result.isNotBlank()) Muted(result)
+            }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                if (checking) {
+                    CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                    Spacer(Modifier.width(10.dp))
+                }
+                Text(if (checking) "Checking for updates" else "Check for updates")
+            }
+            val checked = remember(revision) { updater.lastChecked() }
+            val lastChecked = if (checked > 0) java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.MEDIUM,
+                java.text.DateFormat.SHORT).format(java.util.Date(checked)) else ""
+            if (result.isNotBlank()) Text(result, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+            if (lastChecked.isNotEmpty()) Muted("Last checked $lastChecked")
         }
         if (release != null) Panel {
             val state = when {
@@ -100,15 +121,17 @@ internal fun UpdatePage(activity: MainActivity, revision: Long) {
             if (state == "queued") {
                 Muted("Download will start when a connection is available.")
                 LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                TextButton(onClick = updater::pause) { Text("Cancel queued download") }
             } else if (state == "downloading") {
                 Muted("$progress% downloaded. You can keep using Expenser.")
-                LinearProgressIndicator(progress = { progress / 100f }, modifier = Modifier.fillMaxWidth())
+                LinearProgressIndicator(progress = { progress / 100f }, modifier = Modifier.fillMaxWidth(), drawStopIndicator = {})
+                TextButton(onClick = updater::pause) { Text("Pause download") }
             } else if (state == "ready") {
-                Muted(if (permission) "Allow installs from Expenser in Android settings, then return here and tap Install."
+                val needsPermission = !canInstall
+                Muted(if (needsPermission) "Allow installs from Expenser in Android settings to continue."
                     else "Your download is verified. Android will ask you to confirm installation.")
-                Action("Install update", !working) {
-                    if (!updater.canInstall()) {
-                        permission = true
+                Action(if (needsPermission) "Open Android settings" else "Install update", !working) {
+                    if (needsPermission) {
                         runCatching { activity.startActivity(updater.permissionIntent()) }
                             .onFailure { result = "Android could not open installation settings." }
                     } else {
@@ -117,7 +140,6 @@ internal fun UpdatePage(activity: MainActivity, revision: Long) {
                             runCatching {
                                 val intent = withContext(Dispatchers.IO) { updater.installIntent(release) }
                                 activity.startActivity(intent)
-                                permission = false
                             }.onFailure { result = "Could not open the installer. Download the update again."
                                 updater.updateStatus(release, "retry") }
                             working = false
@@ -125,20 +147,37 @@ internal fun UpdatePage(activity: MainActivity, revision: Long) {
                     }
                 }
             } else {
-                if (state == "retry") Muted(status?.text("message").orEmpty().ifBlank { "Download the update again when connected." })
-                Action(if (state == "retry") "Retry download" else "Download update") {
+                if (state == "retry") Text(status?.text("message").orEmpty().ifBlank { "Download the update again when connected." },
+                    color = MaterialTheme.colorScheme.error)
+                val label = when {
+                    updater.hasPartial(release) -> "Resume download"
+                    state == "retry" -> "Retry download"
+                    else -> "Download update"
+                }
+                Action(label) {
                     updater.start(release)
                     result = ""
                 }
-                if (updater.visible(release)) TextButton(onClick = {
-                    updater.skip(release)
-                    result = "Automatic reminders are off for ${release.version}."
-                }) { Text("Skip this version") }
+                if (updater.visible(release)) TextButton(onClick = { skip = true }) { Text("Skip this version") }
             }
         }
         if (release != null && release.notes.isNotEmpty()) Panel {
             Heading("What’s new")
-            release.notes.forEach { Muted("• $it") }
+            release.notes.forEach { ReleaseNote(it) }
         }
+    }
+    if (skip && release != null) Confirm("Skip Expenser ${release.version}?",
+        "You can still download it from App updates.", "Skip version", { skip = false }) {
+        updater.skip(release)
+        result = "Automatic reminders are off for ${release.version}."
+        skip = false
+    }
+}
+
+@Composable
+private fun ReleaseNote(note: String) {
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Muted("•")
+        Muted(note)
     }
 }

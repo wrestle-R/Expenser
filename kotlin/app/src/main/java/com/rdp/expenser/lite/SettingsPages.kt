@@ -12,6 +12,16 @@ import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.background
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.ChevronRight
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -34,6 +44,8 @@ internal fun ProfilePage(ledger: Ledger, revision: Long, go: (String) -> Unit, m
     var methods by rememberSaveable { mutableStateOf<String?>(null) }
     var confirm by remember { mutableStateOf(false) }
     PageBody {
+        val updateStatus = remember(revision) { ledger.app.updater.summary() }
+        Panel { SettingsLink("App updates", go, updateStatus) }
         Panel {
             Heading("Your profile")
             val account = ledger.app.remote.session()?.optJSONObject("user")?.text("email").orEmpty()
@@ -56,7 +68,9 @@ internal fun ProfilePage(ledger: Ledger, revision: Long, go: (String) -> Unit, m
                     FilterChip(key in selected, onClick = {
                         val changed = if (key in selected) selected - key else selected + key
                         if (changed.isNotEmpty()) methods = changed.joinToString(",")
-                    }, label = { Text(paymentName(key)) })
+                    }, label = { Text(paymentName(key)) }, leadingIcon = if (key in selected) ({
+                        Icon(Icons.Outlined.Check, contentDescription = null, Modifier.size(16.dp))
+                    }) else null)
                 }
             }
             if (methods != null) Action("Save payment methods") {
@@ -64,7 +78,7 @@ internal fun ProfilePage(ledger: Ledger, revision: Long, go: (String) -> Unit, m
                 methods = null
             }
         }
-        OptionField("Appearance", mode.ifBlank { "System" }, listOf("System", "Light", "Dark"), selectTheme)
+        ChoiceChips("Appearance", mode.ifBlank { "System" }, listOf("System", "Light", "Dark"), selectTheme)
         Panel {
             Heading("Ledger")
             SettingsLink("Balances", go)
@@ -74,7 +88,6 @@ internal fun ProfilePage(ledger: Ledger, revision: Long, go: (String) -> Unit, m
         }
         Panel {
             Heading("Expenser on Android")
-            SettingsLink("App updates", go)
             TextButton(onClick = {
                 val manager = AppWidgetManager.getInstance(ledger.activity)
                 if (manager.isRequestPinAppWidgetSupported) {
@@ -90,8 +103,15 @@ internal fun ProfilePage(ledger: Ledger, revision: Long, go: (String) -> Unit, m
 }
 
 @Composable
-private fun SettingsLink(label: String, go: (String) -> Unit) {
-    TextButton(onClick = { go(label) }) { Text(label) }
+private fun SettingsLink(label: String, go: (String) -> Unit, status: String = "") {
+    TextButton(onClick = { go(label) }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+        contentPadding = PaddingValues(horizontal = 0.dp)) {
+        Column(Modifier.weight(1f)) {
+            Text(label, style = MaterialTheme.typography.titleSmall)
+            if (status.isNotBlank()) Muted(status)
+        }
+        Icon(Icons.Outlined.ChevronRight, null)
+    }
 }
 
 @Composable
@@ -111,17 +131,35 @@ internal fun SmsPage(ledger: Ledger, revision: Long, go: (String) -> Unit, feedb
                 else "The inbox could not be read. Check SMS permission.")
         }
     }
-    val receiver = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
+    var permissionRevision by remember { mutableIntStateOf(0) }
+    DisposableEffect(ledger.activity) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) permissionRevision++
+        }
+        ledger.activity.lifecycle.addObserver(observer)
+        onDispose { ledger.activity.lifecycle.removeObserver(observer) }
+    }
+    fun granted(permission: String) =
+        ContextCompat.checkSelfPermission(ledger.activity, permission) == PackageManager.PERMISSION_GRANTED
+    val smsAllowed = remember(permissionRevision) { granted(Manifest.permission.RECEIVE_SMS) }
+    val remindersAllowed = remember(permissionRevision) {
+        Build.VERSION.SDK_INT < 33 || granted(Manifest.permission.POST_NOTIFICATIONS)
+    }
+    val listenerAllowed = remember(permissionRevision) {
+        androidx.core.app.NotificationManagerCompat.getEnabledListenerPackages(ledger.activity).contains(ledger.activity.packageName)
+    }
+    val receiver = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { permissionRevision++ }
     val reader = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { allowed ->
         if (allowed) scan() else feedback("Allow SMS access to scan your inbox.")
     }
-    val notifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { SyncWorker.enqueue(ledger.activity) }
+    val notifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { permissionRevision++; SyncWorker.enqueue(ledger.activity) }
     PageBody {
         Panel {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically) {
                 Heading("Automatic import")
-                Switch(checked = enabled, enabled = ledger.cloud, onCheckedChange = {
+                Switch(modifier = Modifier.semantics { contentDescription = "Automatic import" },
+                    checked = enabled, enabled = ledger.cloud, onCheckedChange = {
                     setSmsEnabled(ledger.app, ledger.owner, it)
                     if (it) receiver.launch(Manifest.permission.RECEIVE_SMS)
                 })
@@ -130,13 +168,14 @@ internal fun SmsPage(ledger: Ledger, revision: Long, go: (String) -> Unit, feedb
                 else "Sign in to parse bank messages using the Expenser server.")
             if (!ledger.cloud) TextButton(onClick = { go("Sign in") }) { Text("Sign in") }
             if (enabled) {
-                TextButton(onClick = { receiver.launch(Manifest.permission.RECEIVE_SMS) }) { Text("Allow incoming SMS") }
-                TextButton(onClick = {
+                SettingsLink("Incoming SMS", { receiver.launch(Manifest.permission.RECEIVE_SMS) },
+                    if (smsAllowed) "Allowed" else "Permission needed")
+                SettingsLink("SMS notification access", {
                     ledger.activity.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
-                }) { Text("Use SMS notification access instead") }
-                if (Build.VERSION.SDK_INT >= 33) {
-                    TextButton(onClick = { notifications.launch(Manifest.permission.POST_NOTIFICATIONS) }) { Text("Allow category reminders") }
-                }
+                }, if (listenerAllowed) "Allowed" else "Optional fallback")
+                if (Build.VERSION.SDK_INT >= 33) SettingsLink("Category reminders",
+                    { notifications.launch(Manifest.permission.POST_NOTIFICATIONS) },
+                    if (remindersAllowed) "Allowed" else "Permission needed")
             }
         }
         if (enabled) {
@@ -153,7 +192,9 @@ internal fun SmsPage(ledger: Ledger, revision: Long, go: (String) -> Unit, feedb
         Panel {
             Heading("Manual review")
             Muted("${reviews.size} messages")
-            TextButton(onClick = { go("SMS review") }) { Text("Review saved messages") }
+            SettingsLink("Review saved messages", { go("SMS review") })
+            val pending = remember(ledger, revision) { ledger.transactions.count { it.text("reviewStatus") == "needs_category" } }
+            if (pending > 0) SettingsLink("Categorize transactions ($pending)", { go("Needs category") })
         }
     }
 }
@@ -195,7 +236,7 @@ internal fun CategoryPage(ledger: Ledger, revision: Long) {
     val colors = mapOf("Gray" to "#6b7280", "Green" to "#22c55e", "Blue" to "#3b82f6", "Orange" to "#f97316", "Pink" to "#ec4899")
     val active = type.lowercase()
     PageBody {
-        OptionField("Transaction type", type, listOf("Expense", "Income")) { type = it }
+        ChoiceChips("Transaction type", type, listOf("Expense", "Income")) { type = it }
         Panel {
             Heading("Add a category")
             Field("Category name", name) { name = it }
@@ -217,7 +258,11 @@ internal fun CategoryPage(ledger: Ledger, revision: Long) {
             Heading("$type categories")
             ledger.categories(active).forEach { label ->
                 val row = custom.find { it.text("name") == label }
-                Row(Modifier.fillMaxWidth().heightIn(min = 42.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    val tint = runCatching { Color(android.graphics.Color.parseColor(row?.text("color").orEmpty())) }
+                        .getOrDefault(MaterialTheme.colorScheme.outline)
+                    Box(Modifier.size(10.dp).background(tint, CircleShape))
                     Text(label, Modifier.weight(1f))
                     if (row != null) TextButton(onClick = { remove = row }) { Text("Remove") }
                 }
@@ -263,7 +308,8 @@ internal fun BalancePage(ledger: Ledger, revision: Long) {
             OptionField("Payment method", paymentName(method), ledger.methods.map(::paymentName)) {
                 method = ledger.methods.first { key -> paymentName(key) == it }
             }
-            Field("Balance", value) { value = it }
+            Muted("Current balance · ${money(ledger.balance(method, rows))}")
+            Field("New balance", value) { value = it }
             Action("Save balance", effective != null && effective.isFinite() && kotlin.math.abs(effective) <= 100_000_000) {
                 if (effective != null) {
                     ledger.setting("opening-$method", json("date" to nowIso(), "value" to effective))
@@ -289,15 +335,16 @@ internal fun TabPage(ledger: Ledger, revision: Long) {
     }
     PageBody {
         Heading("Show in the bottom bar")
+        Muted("Home and Profile stay in the bottom bar.")
         options.forEach { label ->
+            val active = label in selected
             Panel {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically) {
-                    Text(label)
-                    Switch(label in selected, onCheckedChange = {
-                        val changed = if (it) selected + label else selected - label
-                        ledger.setting("tabs", json("items" to JSONArray(listOf("Home") + options.filter(changed::contains) + "Profile")))
-                    })
+                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(active, role = Role.Switch) {
+                    val changed = if (it) selected + label else selected - label
+                    ledger.setting("tabs", json("items" to JSONArray(listOf("Home") + options.filter(changed::contains) + "Profile")))
+                }, horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text(if (label == "Transactions") "Activity" else label)
+                    Switch(active, onCheckedChange = null)
                 }
             }
         }

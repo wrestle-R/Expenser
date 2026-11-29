@@ -10,6 +10,13 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import java.time.format.DateTimeFormatter
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import org.json.JSONArray
@@ -20,10 +27,13 @@ import java.time.ZoneId
 import java.util.Locale
 
 @Composable
-internal fun NumericField(label: String, value: String, change: (String) -> Unit) {
+internal fun NumericField(label: String, value: String, modifier: Modifier = Modifier, currency: Boolean = false,
+    change: (String) -> Unit) {
     OutlinedTextField(value = value, onValueChange = change, label = { Text(label) },
-        modifier = Modifier.fillMaxWidth(), singleLine = true,
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal))
+        modifier = modifier.fillMaxWidth(), singleLine = true,
+        prefix = if (currency) ({ Text("₹") }) else null,
+        textStyle = if (currency) MaterialTheme.typography.titleLarge else MaterialTheme.typography.bodyLarge,
+        keyboardOptions = KeyboardOptions(keyboardType = if (currency) KeyboardType.Decimal else KeyboardType.Number))
 }
 
 @Composable
@@ -51,58 +61,7 @@ internal fun EntryPage(ledger: Ledger, revision: Long, workflow: Boolean, origin
     val exchangeOptions = expenses.associate { "${it.label()} · ${it.day() ?: ""} · ${money(it.number("amount"))}" to it.text("_id") }
     val exchangeVisible = !limited && !workflow && type == "income" && category.equals("Exchange", true)
     val table = if (workflow) "workflows" else "transactions"
-    PageBody {
-        if (limited) Panel { Heading("Imported from SMS"); Muted("Choose a category to finish reviewing this ${source.text("type")}.") }
-        if (!limited) OptionField("Type", type.titleCase(), listOf("Expense", "Income")) {
-            type = it.lowercase()
-            category = ""
-        }
-        if (workflow) Field("Workflow name", name) { name = it }
-        if (!limited) NumericField(if (workflow) "Amount (optional)" else "Amount", amount) { amount = it }
-        OptionField("Category", category.ifBlank { "Choose a category" }, ledger.categories(type)) { category = it }
-        Field("Description (optional)", description) { description = it }
-        if (!limited) {
-            OptionField("Payment method", paymentName(method), (ledger.methods + method).distinct().map(::paymentName)) {
-                method = paymentMethods.first { value -> paymentName(value) == it }
-            }
-            if (type == "expense") NumericField("Split amount (optional)", split) { split = it }
-        }
-        if (exchangeVisible) {
-            OptionField("Offset an expense", exchangeOptions.entries.find { it.value == exchange }?.key ?: "No linked expense",
-                listOf("No linked expense") + exchangeOptions.keys) { exchange = exchangeOptions[it].orEmpty() }
-        }
-        if (!workflow && !limited) {
-            OutlinedButton(onClick = {
-                val selected = LocalDate.parse(day)
-                DatePickerDialog(ledger.activity, { _, y, m, d -> day = LocalDate.of(y, m + 1, d).toString() },
-                    selected.year, selected.monthValue - 1, selected.dayOfMonth).show()
-            }, modifier = Modifier.fillMaxWidth()) { Text("Date · $day") }
-        }
-        if (workflow) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Heading("Schedule")
-                Switch(checked = scheduleOn, onCheckedChange = { scheduleOn = it }, enabled = ledger.cloud)
-            }
-            if (!ledger.cloud) Muted("Sign in to run scheduled workflows.")
-            if (scheduleOn) {
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    listOf("Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat").forEachIndexed { index, label ->
-                        val selected = index.toString() in days.split(",")
-                        FilterChip(selected, onClick = {
-                            val next = days.split(",").filter { it.isNotBlank() }.toMutableSet()
-                            if (selected) next.remove(index.toString()) else next.add(index.toString())
-                            days = next.sorted().joinToString(",")
-                        }, label = { Text(label) })
-                    }
-                }
-                OutlinedButton(onClick = {
-                    TimePickerDialog(ledger.activity, { _, hour, minute -> at = String.format(Locale.ROOT, "%02d:%02d", hour, minute) },
-                        at.substringBefore(':').toInt(), at.substringAfter(':').toInt(), true).show()
-                }, modifier = Modifier.fillMaxWidth()) { Text("Time · $at") }
-            }
-        }
-        if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error)
-        Action(if (limited) "Save category" else "Save $title") {
+    val save: () -> Unit = {
             val total = amount.trim().toDoubleOrNull()
             val share = split.trim().ifBlank { "0" }.toDoubleOrNull()
             error = when {
@@ -149,7 +108,97 @@ internal fun EntryPage(ledger: Ledger, revision: Long, workflow: Boolean, origin
                 done()
             }
         }
-        if (original != null) TextButton(onClick = { askDelete = true }) { Text("Delete $title") }
+    val focus = remember { FocusRequester() }
+    val keyboard = LocalSoftwareKeyboardController.current
+    LaunchedEffect(Unit) {
+        if (!workflow && original == null && preset == null) {
+            focus.requestFocus()
+            keyboard?.show()
+        }
+    }
+    Column(Modifier.fillMaxSize()) {
+        Box(Modifier.weight(1f)) {
+        PageBody {
+        if (limited) Panel {
+            Heading(source.label())
+            Text(money(source.number("amount")), style = MaterialTheme.typography.headlineSmall)
+            val account = source.text("importedAccountSuffix").takeIf { it.isNotBlank() }?.let { " •••• $it" }.orEmpty()
+            val timestamp = runCatching { Instant.parse(source.text("date")).atZone(ZoneId.systemDefault())
+                .format(DateTimeFormatter.ofPattern("d MMM · HH:mm")) }.getOrDefault("")
+            Muted(listOf(paymentName(source.text("paymentMethod")) + account, timestamp).filter(String::isNotBlank).joinToString(" · "))
+        }
+        if (!limited) ChoiceChips("Type", type.titleCase(), listOf("Expense", "Income")) {
+            type = it.lowercase()
+            category = ""
+        }
+        if (workflow) Field("Workflow name", name) { name = it }
+        if (!limited) NumericField(if (workflow && !scheduleOn) "Amount (optional)" else "Amount",
+            amount, Modifier.focusRequester(focus), currency = true) { amount = it }
+        val categories = ledger.categories(type)
+        ChoiceChips("Category", category, (categories.take(6) + listOfNotNull(category.takeIf { it.isNotBlank() })).distinct()) {
+            category = it
+        }
+        if (categories.size > 6) OptionField("All categories", category, categories) { category = it }
+        if (preset?.text("message")?.isNotBlank() == true) {
+            var showMessage by rememberSaveable { mutableStateOf(false) }
+            TextButton(onClick = { showMessage = !showMessage }) { Text(if (showMessage) "Hide original SMS" else "Show original SMS") }
+            if (showMessage) Muted(preset.text("message"))
+        }
+        Field("Description (optional)", description) { description = it }
+        if (!limited) {
+            ChoiceChips("Payment method", paymentName(method), (ledger.methods + method).distinct().map(::paymentName)) {
+                method = paymentMethods.first { value -> paymentName(value) == it }
+            }
+            if (type == "expense") NumericField("Split amount (optional)", split, currency = true) { split = it }
+        }
+        if (exchangeVisible) {
+            OptionField("Offset an expense", exchangeOptions.entries.find { it.value == exchange }?.key ?: "No linked expense",
+                listOf("No linked expense") + exchangeOptions.keys) { exchange = exchangeOptions[it].orEmpty() }
+        }
+        if (!workflow && !limited) {
+            OutlinedButton(onClick = {
+                val selected = LocalDate.parse(day)
+                DatePickerDialog(ledger.activity, { _, y, m, d -> day = LocalDate.of(y, m + 1, d).toString() },
+                    selected.year, selected.monthValue - 1, selected.dayOfMonth).show()
+            }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                val selected = LocalDate.parse(day)
+                Text(if (selected == LocalDate.now()) "Date · Today" else "Date · ${selected.format(DateTimeFormatter.ofPattern("d MMM yyyy"))}")
+            }
+        }
+        if (workflow) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Heading("Schedule")
+                Switch(modifier = Modifier.semantics { contentDescription = "Schedule" }, checked = scheduleOn, onCheckedChange = { scheduleOn = it }, enabled = ledger.cloud)
+            }
+            if (!ledger.cloud) Muted("Sign in to run scheduled workflows.")
+            if (scheduleOn) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf("Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat").forEachIndexed { index, label ->
+                        val selected = index.toString() in days.split(",")
+                        FilterChip(selected, onClick = {
+                            val next = days.split(",").filter { it.isNotBlank() }.toMutableSet()
+                            if (selected) next.remove(index.toString()) else next.add(index.toString())
+                            days = next.sorted().joinToString(",")
+                        }, label = { Text(label) })
+                    }
+                }
+                OutlinedButton(onClick = {
+                    TimePickerDialog(ledger.activity, { _, hour, minute -> at = String.format(Locale.ROOT, "%02d:%02d", hour, minute) },
+                        at.substringBefore(':').toInt(), at.substringAfter(':').toInt(),
+                        android.text.format.DateFormat.is24HourFormat(ledger.activity)).show()
+                }, modifier = Modifier.fillMaxWidth()) { Text("Time · $at") }
+            }
+        }
+            }
+        }
+        Surface(color = MaterialTheme.colorScheme.background, tonalElevation = 2.dp) {
+            Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 8.dp)) {
+                if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error)
+                Action(if (limited) "Save category" else "Save $title", onClick = save)
+                if (original != null) TextButton(onClick = { askDelete = true },
+                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)) { Text("Delete $title") }
+            }
+        }
     }
     if (askDelete && original != null) Confirm("Delete $title?", "This entry will be removed from your ledger.", "Delete",
         { askDelete = false }) {

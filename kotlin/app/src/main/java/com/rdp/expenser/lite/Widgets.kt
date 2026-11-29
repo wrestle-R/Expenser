@@ -36,12 +36,14 @@ class TransactionsWidget : AppWidgetProvider() {
             val owner = app.remote.owner() ?: DEVICE_OWNER
             val height = manager.getAppWidgetOptions(id).getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, 100)
             val rowLimit = ((height - 46) / 28).coerceIn(1, 7)
-            val rows = app.data.list(owner, "transactions").sortedByDescending { it.text("date") }.take(rowLimit)
+            val hidden = app.data.get(owner, "settings", "privacy")?.optBoolean("hidden") == true
+            val rows = if (hidden) emptyList() else app.data.list(owner, "transactions")
+                .sortedByDescending { it.text("date") }.take(rowLimit)
             val view = RemoteViews(context.packageName, R.layout.transactions_widget)
             view.setTextViewText(R.id.widget_rows, rows.joinToString("\n") {
                 val name = it.text("description").ifBlank { it.text("category") }.ifBlank { "Transaction" }.take(22)
                 "$name   ${money(it.number("amount"))}"
-            }.ifBlank { "No transactions yet" })
+            }.ifBlank { if (hidden) "Transactions hidden" else "No transactions yet" })
             view.setOnClickPendingIntent(R.id.widget_body, widgetAction(context, "Transactions"))
             manager.updateAppWidget(id, view)
         }

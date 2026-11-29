@@ -1,6 +1,10 @@
+@file:OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+
 package com.rdp.expenser.lite
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -14,8 +18,12 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.semantics.semantics
 import org.json.JSONObject
 import java.time.LocalDate
 import java.time.YearMonth
@@ -58,7 +66,7 @@ internal fun HomePage(ledger: Ledger, revision: Long, go: (String) -> Unit,
     PageBody {
         Panel {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text("Total balance", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                Text("Total balance", Modifier.weight(1f).clickable { go("Balances") }, style = MaterialTheme.typography.titleMedium)
                 IconButton(onClick = { ledger.setting("privacy", json("hidden" to !hidden)) }) {
                     Icon(if (hidden) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
                         if (hidden) "Show balances" else "Hide balances")
@@ -74,14 +82,22 @@ internal fun HomePage(ledger: Ledger, revision: Long, go: (String) -> Unit,
                 }
             }
         }
-        Action("Add transaction") { go("Add transaction") }
         if (pending > 0 || alerts.any { it.text("status") == "pending" }) {
             Panel {
                 Heading("Needs your attention")
-                if (pending > 0) TextButton(onClick = { go("Transactions") }) { Text("Categorize $pending imported transactions") }
+                if (pending > 0) TextButton(onClick = { go("Needs category") }) {
+                    Text("Categorize $pending imported " + if (pending == 1) "transaction" else "transactions")
+                }
                 if (alerts.any { it.text("status") == "pending" }) TextButton(onClick = { go("Balances") }) { Text("Review reported bank balance") }
             }
         }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically) {
+            Heading("Recent transactions")
+            TextButton(onClick = { go("Transactions") }) { Text("View all") }
+        }
+        if (rows.isEmpty()) Panel { Muted("Your transactions will appear here.") }
+        rows.take(5).forEach { row -> TransactionRow(row, hidden) { edit(row) } }
         if (events.isNotEmpty()) {
             Heading("Today's scheduled entries")
             events.forEach { event -> Panel { Heading(event.text("name")); Muted(event.text("status").titleCase()) } }
@@ -92,13 +108,7 @@ internal fun HomePage(ledger: Ledger, revision: Long, go: (String) -> Unit,
                 TextButton(onClick = { log(row) }) { Text(row.text("name")) }
             }
         }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically) {
-            Heading("Recent transactions")
-            TextButton(onClick = { go("Transactions") }) { Text("View all") }
-        }
-        if (rows.isEmpty()) Panel { Muted("Your transactions will appear here.") }
-        rows.take(5).forEach { row -> TransactionRow(row, hidden) { edit(row) } }
+        Spacer(Modifier.height(68.dp))
     }
 }
 
@@ -112,7 +122,11 @@ private fun TransactionRow(row: JSONObject, hidden: Boolean, open: () -> Unit) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Heading(row.label())
                 val category = if (row.text("reviewStatus") == "needs_category") "Needs category" else row.text("category")
-                Muted(listOf(category, paymentName(row.text("paymentMethod"))).filter(String::isNotBlank).joinToString(" · "))
+                val shortDate = row.day()?.format(java.time.format.DateTimeFormatter.ofPattern("d MMM")).orEmpty()
+                Muted(listOf(category, paymentName(row.text("paymentMethod")), shortDate).filter(String::isNotBlank).joinToString(" · "))
+                if (!hidden && row.number("splitAmount") > 0) {
+                    Muted("${money(row.number("amount"))} total · ${money(row.number("splitAmount"))} split")
+                }
             }
             Text(if (hidden) "••••" else (if (income) "+" else "−") + money(kotlin.math.abs(row.net())),
                 fontWeight = FontWeight.SemiBold)
@@ -121,38 +135,37 @@ private fun TransactionRow(row: JSONObject, hidden: Boolean, open: () -> Unit) {
 }
 
 @Composable
-internal fun TransactionPage(ledger: Ledger, revision: Long, go: (String) -> Unit, edit: (JSONObject) -> Unit) {
+internal fun TransactionPage(ledger: Ledger, revision: Long, reviewFilter: Boolean, edit: (JSONObject) -> Unit) {
     val rows = remember(revision, ledger) { ledger.transactions }
     val hidden = ledger.setting("privacy").optBoolean("hidden")
     var query by rememberSaveable { mutableStateOf("") }
-    var filter by rememberSaveable { mutableStateOf("All transactions") }
-    var payment by rememberSaveable { mutableStateOf("All payment methods") }
+    var filter by rememberSaveable { mutableStateOf(if (reviewFilter) "Needs category" else "All") }
+    var payment by rememberSaveable { mutableStateOf("All accounts") }
     var month by rememberSaveable { mutableStateOf("All dates") }
     val filtered = remember(rows, query, filter, payment, month) {
         rows.filter {
             (query.isBlank() || it.label().contains(query, true) || it.text("category").contains(query, true)) &&
-                (filter == "All transactions" || it.text("type").titleCase() == filter ||
+                (filter == "All" || it.text("type").titleCase() == filter ||
                     filter == "Needs category" && it.text("reviewStatus") == "needs_category") &&
-                (payment == "All payment methods" || payment == paymentName(it.text("paymentMethod"))) &&
+                (payment == "All accounts" || payment == paymentName(it.text("paymentMethod"))) &&
                 (month == "All dates" || it.day()?.let(YearMonth::from)?.toString() == month)
         }
     }
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         LazyColumn(Modifier.widthIn(max = 600.dp).fillMaxSize().padding(horizontal = 18.dp),
-            contentPadding = PaddingValues(top = 10.dp, bottom = 20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            contentPadding = PaddingValues(top = 0.dp, bottom = 90.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             item {
                 Field("Search transactions", query) { query = it }
-                OptionField("Type", filter, listOf("All transactions", "Expense", "Income", "Needs category")) { filter = it }
+                ChoiceChips("", filter, listOf("All", "Expense", "Income", "Needs category")) { filter = it }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Box(Modifier.weight(1f)) {
-                        OptionField("Account", payment, listOf("All payment methods") + ledger.methods.map(::paymentName)) { payment = it }
+                        OptionField("Account", payment, listOf("All accounts") + ledger.methods.map(::paymentName)) { payment = it }
                     }
                     Box(Modifier.weight(1f)) {
                         OptionField("Date", month, listOf("All dates") + rows.mapNotNull { it.day()?.let(YearMonth::from)?.toString() }.distinct()) { month = it }
                     }
                 }
             }
-            item { Action("Add transaction") { go("Add transaction") } }
             if (filtered.isEmpty()) item { Panel { Muted(if (rows.isEmpty()) "No transactions yet." else "No transactions match these filters.") } }
             items(filtered, key = { it.text("_id") }) { row -> TransactionRow(row, hidden) { edit(row) } }
         }
@@ -209,7 +222,7 @@ internal fun WorkflowPage(ledger: Ledger, revision: Long, go: (String) -> Unit,
 }
 
 @Composable
-internal fun AnalysisPage(ledger: Ledger, revision: Long) {
+internal fun AnalysisPage(ledger: Ledger, revision: Long, review: () -> Unit) {
     val rows = remember(ledger, revision) { ledger.transactions }
     val hidden = ledger.setting("privacy").optBoolean("hidden")
     var period by rememberSaveable { mutableStateOf("This month") }
@@ -226,10 +239,12 @@ internal fun AnalysisPage(ledger: Ledger, revision: Long) {
     val costs = filtered.filter { it.text("type") == "expense" }
     val income = filtered.filter { it.text("type") == "income" }.sumOf { it.net() }
     val expenses = -costs.sumOf { it.net() }
+    val accounts = costs.groupBy { paymentName(it.text("paymentMethod")) }
+        .mapValues { (_, group) -> -group.sumOf { it.net() } }.toList().sortedByDescending { it.second }
     val categories = costs.groupBy { it.text("category").ifBlank { "Uncategorized" } }
         .mapValues { (_, group) -> -group.sumOf { it.net() } }.toList().sortedByDescending { it.second }
     PageBody {
-        OptionField("Period", period, listOf("Last 7 days", "This month", "This year", "All time")) { period = it }
+        ChoiceChips("Period", period, listOf("Last 7 days", "This month", "This year", "All time")) { period = it }
         Panel {
             Heading("Cash flow")
             for ((label, amount) in listOf("Income" to income, "Expenses" to expenses, "Net" to income - expenses)) {
@@ -242,17 +257,49 @@ internal fun AnalysisPage(ledger: Ledger, revision: Long) {
         Panel {
             Heading("Spending by category")
             if (categories.isEmpty()) Muted("No expenses in this period.")
-            for ((name, amount) in categories) {
+            if (categories.isNotEmpty() && !hidden) {
+                Box(Modifier.fillMaxWidth().padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
+                    Canvas(Modifier.size(140.dp).padding(12.dp)) {
+                        var start = -90f
+                        categories.forEachIndexed { index, (_, amount) ->
+                            val sweep = (amount / expenses.coerceAtLeast(0.01) * 360).toFloat()
+                            drawArc(chartColors[index % chartColors.size], start + 1.5f,
+                                (sweep - 3f).coerceAtLeast(0f), false, style = Stroke(12.dp.toPx()))
+                            start += sweep
+                        }
+                    }
+                    Text(money(expenses), fontWeight = FontWeight.SemiBold)
+                }
+            }
+            for ((index, value) in categories.withIndex()) {
+                val (name, amount) = value
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (!hidden) Box(Modifier.size(10.dp).background(chartColors[index % chartColors.size], CircleShape))
+                    if (name == "Uncategorized") {
+                        Text(name, Modifier.weight(1f).clickable(onClick = review).padding(vertical = 6.dp))
+                    } else Text(name, Modifier.weight(1f))
+                    Muted(if (hidden) "••••" else money(amount))
+                    if (!hidden && expenses > 0) Muted("${(100 * amount / expenses).toInt()}%")
+                }
+            }
+        }
+        if (accounts.isNotEmpty()) Panel {
+            Heading("Spending by payment method")
+            for ((name, amount) in accounts) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     Text(name)
                     Muted(if (hidden) "••••" else money(amount))
                 }
-                if (!hidden) LinearProgressIndicator(progress = { (amount / expenses.coerceAtLeast(1.0)).toFloat().coerceIn(0f, 1f) },
-                    modifier = Modifier.fillMaxWidth())
+                if (!hidden) LinearProgressIndicator(progress = { (amount / expenses.coerceAtLeast(0.01)).toFloat().coerceIn(0f, 1f) },
+                    modifier = Modifier.fillMaxWidth(), drawStopIndicator = {})
             }
         }
     }
 }
+
+private val chartColors = listOf(Color(0xff5278a7), Color(0xff9e7457), Color(0xff62866d),
+    Color(0xff8b709e), Color(0xff9f6679), Color(0xff637c83))
 
 @Composable
 internal fun Confirm(title: String, body: String, action: String, dismiss: () -> Unit, apply: () -> Unit) {

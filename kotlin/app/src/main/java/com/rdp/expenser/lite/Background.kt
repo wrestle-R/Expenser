@@ -108,9 +108,8 @@ class SmsNotificationListener : NotificationListenerService() {
             extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString(),
             extras.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)?.map(CharSequence::toString).orEmpty(),
             extras.getCharSequence(Notification.EXTRA_TEXT)?.toString(),
-            extras.getParcelableArray(Notification.EXTRA_MESSAGES)?.let {
-                Notification.MessagingStyle.Message.getMessagesFromBundleArray(it).map { item -> item.text.toString() }
-            }.orEmpty()
+            NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(notification.notification)
+                ?.messages?.map { it.text.toString() }.orEmpty()
         ) ?: return
         ingest.execute {
             captureSms(this, extras.getCharSequence(Notification.EXTRA_TITLE)?.toString(), message,
@@ -172,10 +171,7 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
             }
             if (remote.owner() == owner) {
                 deliverNotifications(owner)
-                runCatching { pull(owner) }.onFailure {
-                    if (it is kotlinx.coroutines.CancellationException) throw it
-                    retry = true
-                }
+                retry = !pull(owner) || retry
                 refreshWidgets(app)
             }
             val remaining = smsEnabled(app, owner) && data.list(owner, "sms").any { !it.optBoolean("done") }
@@ -216,18 +212,33 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
         data.acknowledge(owner, edit, response.optJSONObject(key))
     }
 
-    private fun pull(owner: String) {
-        data.replace(owner, "transactions", remote.transactions(owner))
+    private fun pull(owner: String): Boolean {
+        var complete = true
+        fun retrieve(load: () -> Unit) {
+            if (isStopped || remote.owner() != owner) return
+            try {
+                load()
+            } catch (error: Exception) {
+                if (error is kotlinx.coroutines.CancellationException) throw error
+                complete = false
+            }
+        }
+        retrieve { data.replace(owner, "transactions", remote.transactions(owner)) }
         for ((bucket, path) in listOf(
             "categories" to "categories", "workflows" to "workflows",
             "events" to "workflows/events", "alerts" to "bank-imports/reconcile"
         )) {
-            val rows = remote.api(owner, path).optJSONArray(bucket).objects()
-            if (bucket == "events") rows.forEach { it.put("_id", "${it.text("workflowId")}/${it.text("localDate")}") }
-            data.replace(owner, bucket, rows)
+            retrieve {
+                val rows = remote.api(owner, path).optJSONArray(bucket).objects()
+                if (bucket == "events") rows.forEach { it.put("_id", "${it.text("workflowId")}/${it.text("localDate")}") }
+                data.replace(owner, bucket, rows)
+            }
         }
-        val profile = remote.api(owner, "user/profile").optJSONObject("profile") ?: return
-        data.replace(owner, "profile", listOf(profile.put("_id", PROFILE_ID)))
+        retrieve {
+            val profile = remote.api(owner, "user/profile").getJSONObject("profile")
+            data.replace(owner, "profile", listOf(profile.put("_id", PROFILE_ID)))
+        }
+        return complete
     }
 
     private fun parse(owner: String, message: JSONObject) {
@@ -272,9 +283,12 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
                 data.markNotified(owner, id)
                 continue
             }
+            val hidden = data.get(owner, "settings", "privacy")?.optBoolean("hidden") == true
             val notification = NotificationCompat.Builder(app, "imports")
-                .setSmallIcon(android.R.drawable.stat_notify_sync_noanim)
-                .setContentTitle("Expense added").setContentText("Add a category to finish reviewing it.")
+                .setSmallIcon(android.R.drawable.ic_dialog_email)
+                .setContentTitle("Expense added")
+                .setContentText(if (hidden) "Add a category to finish reviewing it." else
+                    "${money(row.number("amount"))} · ${row.label()}")
                 .setVisibility(NotificationCompat.VISIBILITY_PRIVATE).setAutoCancel(true).setOnlyAlertOnce(true)
                 .setContentIntent(action).addAction(0, "Add a category", action).build()
             manager.notify(id, 10, notification)

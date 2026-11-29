@@ -16,10 +16,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.ArrowBack
-import androidx.compose.material.icons.automirrored.outlined.List
-import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -284,9 +280,13 @@ internal fun ExpenserRoot(activity: MainActivity, incoming: Intent?, clear: () -
                 if (!transactionOverlay) UpdatePrompt(activity, revision, page == "App updates", { open("App updates") })
                 if (confirmDelete && original != null) {
                     val table = if (page == "Edit workflow") "workflows" else "transactions"
-                    val label = table.removeSuffix("s")
-                    Confirm("Delete $label?", "This entry will be removed from your ledger.", "Delete",
-                        { confirmDelete = false }) {
+                    val transaction = table == "transactions"
+                    val label = if (transaction) "Transaction" else "Workflow"
+                    val name = if (transaction) original.label() else original.text("name")
+                    val body = "Are you sure you want to delete \"$name\"?" +
+                        if (transaction) " This action cannot be undone." else ""
+                    Confirm("Delete $label", body, "Delete",
+                        { confirmDelete = false }, icon = "trash-outline", destructive = true) {
                         ledger.delete(table, original.text("_id"))
                         confirmDelete = false
                         back()

@@ -414,7 +414,8 @@ internal fun WorkflowPage(ledger: Ledger, revision: Long, go: (String) -> Unit,
         }
     }
     deleting?.let { item ->
-        Confirm("Delete Workflow", "Are you sure you want to delete \"${item.text("name")}\"?", "Delete", { deleting = null }) {
+        Confirm("Delete Workflow", "Are you sure you want to delete \"${item.text("name")}\"?", "Delete", { deleting = null },
+            icon = "trash-outline", destructive = true) {
             ledger.delete("workflows", item.text("_id"))
             deleting = null
         }
@@ -540,8 +541,31 @@ private val chartColors = listOf(Color(0xffef4444), Color(0xfff97316), Color(0xf
     Color(0xff06b6d4), Color(0xff3b82f6), Color(0xff8b5cf6), Color(0xffec4899))
 
 @Composable
-internal fun Confirm(title: String, body: String, action: String, dismiss: () -> Unit, apply: () -> Unit) {
-    AlertDialog(onDismissRequest = dismiss, title = { Text(title) }, text = { Text(body) },
-        confirmButton = { TextButton(onClick = apply) { Text(action) } },
-        dismissButton = { TextButton(onClick = dismiss) { Text("Cancel") } })
+internal fun Confirm(title: String, body: String, action: String, dismiss: () -> Unit,
+    icon: String? = null, destructive: Boolean = false, apply: () -> Unit) {
+    val colors = expoColors
+    val accent = if (destructive) colors.error else colors.primary
+    val foreground = if (destructive) Color(0xff202020) else colors.foreground
+    ExpoModal(dismiss, maxWidth = 380, padding = 24) {
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally) {
+            if (icon != null) {
+                Box(Modifier.size(64.dp).background(if (destructive) colors.errorBg else colors.secondary, CircleShape),
+                    contentAlignment = Alignment.Center) { ExpoIcon(icon, 28, accent) }
+                Spacer(Modifier.height(16.dp))
+            }
+            ExpoText(title, 20, weight = FontWeight.Bold, align = TextAlign.Center)
+            ExpoText(body, 15, colors.muted, align = TextAlign.Center, modifier = Modifier.padding(top = 8.dp, bottom = 24.dp))
+            if (LocalDensity.current.fontScale >= 1.5f) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ExpoButton(action, apply, Modifier.fillMaxWidth(), radius = 12, size = 16, vertical = 14,
+                        tint = accent, foreground = foreground)
+                    ExpoButton("Cancel", dismiss, Modifier.fillMaxWidth(), radius = 12, size = 16, vertical = 14, outlined = true)
+                }
+            } else Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                ExpoButton("Cancel", dismiss, Modifier.weight(1f), radius = 12, size = 16, vertical = 14, outlined = true)
+                ExpoButton(action, apply, Modifier.weight(1f), radius = 12, size = 16, vertical = 14,
+                    tint = accent, foreground = foreground)
+            }
+        }
+    }
 }

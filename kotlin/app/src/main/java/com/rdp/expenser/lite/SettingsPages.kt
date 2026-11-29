@@ -192,7 +192,7 @@ internal fun ProfilePage(ledger: Ledger, revision: Long, go: (String) -> Unit, i
         }
     }
     if (confirm) Confirm("Sign Out", "Are you sure you want to sign out of Expenser?",
-        "Sign Out", { confirm = false }, signOut)
+        "Sign Out", { confirm = false }, icon = "log-out-outline", destructive = true, apply = signOut)
 }
 
 @Composable

@@ -72,3 +72,31 @@ The final fixture build rejected an APK whose checksum differed from its manifes
 ## Release coverage
 
 The emulator installs were debug-signed fixture builds. The hosted native update manifest was absent during verification. The hosted Google sign-in flow, cloud SMS parser fallback and an in-place migration from a production-signed Expo Lite installation remain unverified.
+
+## November 30 Expo parity pass
+
+The November 29 review rounds used the first native interface as their baseline. On November 30, the main Expo app became the reference for the native layouts and interactions.
+
+| Screen | November 29 native build | November 30 native build |
+| --- | --- | --- |
+| Sign in and sign up | Native Material fields and layout. | Expo wallet glyph, copy, colors, input geometry and centered account links. |
+| Home and tabs | Separate review cards and a floating Add control. | Expo greeting, inline Add, account grid, quick actions, recent transactions and configurable bottom bar. |
+| Transactions | Activity filters and separate full-screen edit routes. | Expo Transactions header, search, categorized and pending cards, pagination and edit dialogs over the list. |
+| Add transaction and workflow | Chips, Material fields and a sticky Save footer. | Expo amount field, type blocks, entry order, payment rows, split controls, and workflow repeat controls. |
+| Analysis | Native charts and period controls. | Expo income, expense, net flow and spending cards, followed by the current-month category donut. |
+| Profile | Separate settings pages for payment methods, theme and navigation. | Inline Expo payment methods, dark mode, bottom-bar slots, SMS controls and widget action. The dedicated update, balance, category and permission controls remain accessible. |
+| Bank SMS | Separate settings and full-screen manual entry. | Expo notification review list and conversion dialog, transaction category review and bank balance reconciliation prompt. |
+| Updates | Android Material release and update dialogs. | Expo-style update prompt and release notes with the native resumable download and Android installer flow. |
+
+### Verification
+
+[Actions run 46302003212](https://github.com/wrestle-R/Expenser/actions/runs/46302003212) passed native unit tests, APK assembly and Android lint for `c2e3be9`. The [debug APK artifact](https://github.com/wrestle-R/Expenser/actions/runs/46302003212/artifacts/15326536009) and the paired emulator APKs came from that run. The [earlier parity build](https://github.com/wrestle-R/Expenser/actions/runs/46301291985) was also exercised on the same Android 14 emulator.
+
+- Installed the regular debug APK and captured sign-in and sign-up next to the installed Expo app. The signed-in comparisons used the Expo source and synthetic data in the native APK. Pixel-level comparison of signed-in screens remains unverified.
+- Exercised the main tabs, workflow repeat controls, dark mode, transaction editing, cancellation of a deletion, category review and bank balance reconciliation.
+- Turned off Wi-Fi and mobile data, added an expense, and relaunched the app. The expense remained visible. Reconnecting sent one queued create request to the fixture API.
+- Injected a debit SMS with the launcher in front. Expenser sent it to the fixture parser, saved the expense and posted an **Add a category** notification that opened that expense. A separate SMS went to **Notification Review** and was converted into a transaction.
+- Started the update from the prompt, paused it, resumed it from byte 3,416,064, and verified the download. Android installed the APK in place. Expenser displayed the 2.0.1 release notes, and the manually converted transaction was still present.
+- Pinned the recent transactions widget from Profile. It showed the updated ledger and opened Transactions when tapped.
+
+The emulator captures are available locally in `local-docs/kotlin-ui-review/expo-parity/`. The SMS and update checks used the loopback fixture and synthetic records. Hosted services remain outside this verification.

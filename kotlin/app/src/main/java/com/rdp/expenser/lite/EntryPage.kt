@@ -3,8 +3,13 @@
 package com.rdp.expenser.lite
 
 import android.app.DatePickerDialog
-import android.app.TimePickerDialog
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.focus.FocusDirection
@@ -15,12 +20,14 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import java.time.format.DateTimeFormatter
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -51,7 +58,6 @@ internal fun EntryPage(ledger: Ledger, revision: Long, workflow: Boolean, origin
     val source = original ?: preset ?: JSONObject()
     val schedule = source.optJSONObject("schedule")
     val limited = original?.text("reviewStatus") == "needs_category" && !workflow
-    val title = if (workflow) "workflow" else "transaction"
     val eventType = preset?.text("eventType").orEmpty()
     val suggestedType = if (Regex("credit|refund|reversal|lien_removed", RegexOption.IGNORE_CASE).containsMatchIn(eventType)) "income" else "expense"
     var type by rememberSaveable { mutableStateOf(source.text("type").ifBlank { suggestedType }) }
@@ -59,6 +65,7 @@ internal fun EntryPage(ledger: Ledger, revision: Long, workflow: Boolean, origin
     var description by rememberSaveable { mutableStateOf(source.text("description").ifBlank { preset?.text("summary").orEmpty() }) }
     var amount by rememberSaveable { mutableStateOf(source.text("amount")) }
     var split by rememberSaveable { mutableStateOf(source.text("splitAmount").takeUnless { it == "0" }.orEmpty()) }
+    var splitOn by rememberSaveable { mutableStateOf(split.isNotBlank()) }
     var category by rememberSaveable { mutableStateOf(source.text("category")) }
     var method by rememberSaveable { mutableStateOf(source.text("paymentMethod").ifBlank { ledger.methods.first() }) }
     val smsDate = preset?.text("occurredAt").orEmpty().ifBlank { preset?.text("capturedAt").orEmpty() }
@@ -67,7 +74,8 @@ internal fun EntryPage(ledger: Ledger, revision: Long, workflow: Boolean, origin
     var exchange by rememberSaveable { mutableStateOf(source.text("exchangeExpenseId")) }
     var scheduleOn by rememberSaveable { mutableStateOf(schedule != null) }
     var days by rememberSaveable { mutableStateOf(schedule?.optJSONArray("days")?.strings()?.joinToString(",").orEmpty()) }
-    var at by rememberSaveable { mutableStateOf(schedule?.text("time")?.ifBlank { null } ?: "09:00") }
+    var at by rememberSaveable { mutableStateOf(schedule?.text("time")?.ifBlank { null } ?: "10:00") }
+    var zone by rememberSaveable { mutableStateOf(schedule?.text("timeZone")?.ifBlank { null } ?: ZoneId.systemDefault().id) }
     var error by rememberSaveable { mutableStateOf("") }
     val rows = remember(ledger, revision) { ledger.transactions }
     val remainingExpenses = remember(rows, original) {
@@ -90,7 +98,7 @@ internal fun EntryPage(ledger: Ledger, revision: Long, workflow: Boolean, origin
     val table = if (workflow) "workflows" else "transactions"
     val save: () -> Unit = {
         val total = amount.trim().toDoubleOrNull()
-        val share = split.trim().ifBlank { "0" }.toDoubleOrNull()
+        val share = if (splitOn) split.trim().ifBlank { "0" }.toDoubleOrNull() else 0.0
         error = when {
             workflow && name.isBlank() -> "Enter a workflow name."
             !limited && (amount.isNotBlank() || !workflow) && (total == null || !total.isFinite() || total <= 0 || total > 1e12) ->
@@ -102,6 +110,8 @@ internal fun EntryPage(ledger: Ledger, revision: Long, workflow: Boolean, origin
             exchangeVisible && total != null && total > (remainingExpenses[exchange] ?: 0.0) ->
                 "Enter no more than ${money(remainingExpenses[exchange] ?: 0.0)} for this expense."
             scheduleOn && (total == null || days.isBlank()) -> "Enter an amount and select at least one day."
+            scheduleOn && !at.matches(Regex("(?:[01][0-9]|2[0-3]):[0-5][0-9]")) -> "Enter a 24-hour time as HH:mm."
+            scheduleOn && runCatching { ZoneId.of(zone.trim()) }.isFailure -> "Enter a valid time zone."
             else -> ""
         }
         if (error.isEmpty()) {
@@ -120,7 +130,7 @@ internal fun EntryPage(ledger: Ledger, revision: Long, workflow: Boolean, origin
                     payload.put("schedule", if (scheduleOn) json(
                         "enabled" to (schedule?.optBoolean("enabled") ?: true),
                         "days" to JSONArray(days.split(",").map(String::toInt)), "time" to at,
-                        "timeZone" to (schedule?.text("timeZone")?.ifBlank { null } ?: ZoneId.systemDefault().id)
+                        "timeZone" to zone.trim()
                     ) else JSONObject.NULL)
                 } else {
                     val date = when {
@@ -147,95 +157,247 @@ internal fun EntryPage(ledger: Ledger, revision: Long, workflow: Boolean, origin
     val pickerTheme = if (MaterialTheme.colorScheme.surface.luminance() > 0.5f) {
         android.R.style.Theme_Material_Light_Dialog_Alert
     } else android.R.style.Theme_Material_Dialog_Alert
-    val focus = remember { FocusRequester() }
-    val keyboard = LocalSoftwareKeyboardController.current
-    LaunchedEffect(Unit) {
-        if (!workflow && original == null && preset == null) {
-            focus.requestFocus()
-            withFrameNanos { }
-            keyboard?.show()
-        }
+    val colors = expoColors
+    val keyboardFocus = LocalFocusManager.current
+    val nextField = KeyboardActions(onNext = { keyboardFocus.moveFocus(FocusDirection.Next) })
+    val finishTyping = KeyboardActions(onDone = { keyboardFocus.clearFocus() })
+    val savedCategories = remember(ledger, revision) { ledger.data.list(ledger.owner, "categories") }
+    val categoryOptions = remember(ledger, revision, type, category, limited, workflow, original) {
+        (ledger.categories(type) + listOf(category)).filter(String::isNotBlank)
+            .distinctBy { it.lowercase(Locale.ROOT) }.filterNot {
+                it.equals("Exchange", true) && (limited || !workflow && original == null)
+            }
     }
-    Column(Modifier.fillMaxSize()) {
-        Box(Modifier.weight(1f)) {
-            PageBody {
-                if (limited) Panel {
-                    Heading(source.label())
-                    Text(money(source.number("amount")), style = MaterialTheme.typography.headlineSmall)
-                    val account = source.text("importedAccountSuffix").takeIf { it.isNotBlank() }?.let { " •••• $it" }.orEmpty()
-                    val timestamp = runCatching { Instant.parse(source.text("date")).atZone(ZoneId.systemDefault())
-                        .format(DateTimeFormatter.ofPattern("d MMM · HH:mm")) }.getOrDefault("")
-                    Muted(listOf(paymentName(source.text("paymentMethod")) + account, timestamp).filter(String::isNotBlank).joinToString(" · "))
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())
+        .padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 48.dp),
+        verticalArrangement = Arrangement.spacedBy(20.dp)) {
+        if (limited) {
+            ExpoCard(padding = PaddingValues(12.dp)) {
+                ExpoText("Bank import pending review", 13, colors.warning, FontWeight.Bold)
+                ExpoText(source.label(), 16, weight = FontWeight.SemiBold)
+                val account = source.text("importedAccountSuffix").takeIf(String::isNotBlank)?.let { " •••• $it" }.orEmpty()
+                val timestamp = runCatching { Instant.parse(source.text("date")).atZone(ZoneId.systemDefault())
+                    .format(DateTimeFormatter.ofPattern("d MMM · HH:mm")) }.getOrDefault("")
+                val details = listOf(money(source.number("amount")), paymentName(source.text("paymentMethod")) + account, timestamp)
+                ExpoText(details.filter(String::isNotBlank).joinToString(" · "), 12, colors.muted)
+            }
+        }
+        if (workflow) ExpoEntryGroup("Workflow Name") {
+            ExpoInput(name, { name = it }, "e.g., Morning Coffee", label = "Workflow Name", background = colors.card,
+                options = KeyboardOptions(imeAction = ImeAction.Next), actions = nextField)
+        }
+        if (!limited) {
+            ExpoEntryGroup("Transaction Type") {
+                ExpoEntryType(type) {
+                    if (type != it) category = ""
+                    type = it
                 }
-                if (!limited) ChoiceChips("Type", type.titleCase(), listOf("Expense", "Income")) {
-                    type = it.lowercase()
-                    category = ""
+            }
+            val amountLabel = if (workflow) "Default Amount (Optional)" else "Amount"
+            ExpoEntryGroup(amountLabel) {
+                ExpoInput(amount, { amount = it }, "0", label = amountLabel, size = 24, background = colors.card,
+                    padding = PaddingValues(16.dp), options = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Next),
+                    actions = nextField, prefix = "₹")
+            }
+        }
+        if (preset?.text("message")?.isNotBlank() == true) {
+            var showMessage by rememberSaveable { mutableStateOf(false) }
+            ExpoButton(if (showMessage) "Hide original SMS" else "Show original SMS", { showMessage = !showMessage }, outlined = true)
+            if (showMessage) ExpoText(preset.text("message"), color = colors.muted)
+        }
+        ExpoEntryGroup("Description (optional)") {
+            ExpoInput(description, { description = it }, if (workflow) "What is this workflow for?" else "What was this for?",
+                label = "Description (optional)", background = colors.card,
+                options = KeyboardOptions(imeAction = ImeAction.Done), actions = finishTyping)
+        }
+        ExpoEntryGroup("Category") {
+            ExpoCategoryOptions(categoryOptions, savedCategories, category, workflow) { category = it }
+        }
+        if (!limited) ExpoEntryGroup("Payment Method") {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                (ledger.methods + method).distinct().forEach { key ->
+                    ExpoPaymentOption(key, key == method) { method = key }
                 }
-                if (workflow) Field("Workflow name", name, imeAction = ImeAction.Next) { name = it }
-                if (!limited) NumericField(if (workflow && !scheduleOn) "Amount (optional)" else "Amount",
-                    amount, Modifier.focusRequester(focus), currency = true, imeAction = ImeAction.Next) { amount = it }
-                val categories = ledger.categories(type).filterNot { limited && type == "income" && it.equals("Exchange", true) }
-                ChoiceChips("Category", category, (categories.take(6) + listOfNotNull(category.takeIf { it.isNotBlank() })).distinct()) {
-                    category = it
+            }
+        }
+        if (!limited && type == "expense" && ("splitwise" in ledger.methods || splitOn)) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (!workflow) HorizontalDivider(color = colors.border)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (!workflow) ExpoIcon("git-branch-outline", 20, colors.splitwise)
+                    ExpoText("Split transaction?", 16, weight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                    ExpoSwitch("Split transaction", splitOn) { splitOn = it }
                 }
-                if (categories.size > 6) OptionField("All categories", category, categories) { category = it }
-                if (preset?.text("message")?.isNotBlank() == true) {
-                    var showMessage by rememberSaveable { mutableStateOf(false) }
-                    TextButton(onClick = { showMessage = !showMessage }) { Text(if (showMessage) "Hide original SMS" else "Show original SMS") }
-                    if (showMessage) Muted(preset.text("message"))
-                }
-                Field("Description (optional)", description, imeAction = ImeAction.Done) { description = it }
-                if (!limited) {
-                    ChoiceChips("Payment method", paymentName(method), (ledger.methods + method).distinct().map(::paymentName)) {
-                        method = paymentMethods.first { value -> paymentName(value) == it }
-                    }
-                    if (type == "expense") NumericField("Split amount (optional)", split, currency = true, imeAction = ImeAction.Done) { split = it }
-                }
-                if (exchangeVisible) {
-                    OptionField("Offset an expense", exchangeOptions.entries.find { it.value == exchange }?.key ?: "Choose an expense",
-                        exchangeOptions.keys.toList()) { exchange = exchangeOptions[it].orEmpty() }
-                }
-                if (!workflow && !limited) {
-                    OutlinedButton(onClick = {
-                        val selected = LocalDate.parse(day)
-                        DatePickerDialog(ledger.activity, pickerTheme, { _, y, m, d -> day = LocalDate.of(y, m + 1, d).toString() },
-                            selected.year, selected.monthValue - 1, selected.dayOfMonth).show()
-                    }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                        val selected = LocalDate.parse(day)
-                        Text(if (selected == LocalDate.now()) "Date · Today" else "Date · ${selected.format(DateTimeFormatter.ofPattern("d MMM yyyy"))}")
-                    }
-                }
-                if (workflow) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                        Heading("Schedule")
-                        Switch(modifier = Modifier.semantics { contentDescription = "Schedule" }, checked = scheduleOn, onCheckedChange = { scheduleOn = it }, enabled = ledger.cloud)
-                    }
-                    if (!ledger.cloud) Muted("Sign in to run scheduled workflows.")
-                    if (scheduleOn) {
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            listOf("Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat").forEachIndexed { index, label ->
-                                val selected = index.toString() in days.split(",")
-                                FilterChip(selected, onClick = {
-                                    val next = days.split(",").filter { it.isNotBlank() }.toMutableSet()
-                                    if (selected) next.remove(index.toString()) else next.add(index.toString())
-                                    days = next.sorted().joinToString(",")
-                                }, label = { Text(label) })
+                if (splitOn) {
+                    if (!workflow) ExpoText("You paid ₹${amount.ifBlank { "0" }} total. How much is owed back to you?", 13, colors.muted)
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Column(Modifier.weight(1f)) {
+                            if (!workflow) ExpoText("Owed to you", 12, colors.muted, modifier = Modifier.padding(bottom = 4.dp))
+                            ExpoInput(split, { split = it }, "0", label = "Owed to you", background = colors.card,
+                                options = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done),
+                                actions = finishTyping, prefix = "₹", padding = PaddingValues(horizontal = 12.dp, vertical = 10.dp))
+                        }
+                        if (!workflow) Column(Modifier.weight(1f)) {
+                            ExpoText("Net expense", 12, colors.muted, modifier = Modifier.padding(bottom = 4.dp))
+                            ExpoCard(radius = 8, padding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)) {
+                                val net = (amount.toDoubleOrNull() ?: 0.0) - (split.toDoubleOrNull() ?: 0.0)
+                                ExpoText("₹${String.format(Locale.ROOT, "%.2f", net)}", 16, weight = FontWeight.Bold)
                             }
                         }
-                        OutlinedButton(onClick = {
-                            TimePickerDialog(ledger.activity, pickerTheme, { _, hour, minute -> at = String.format(Locale.ROOT, "%02d:%02d", hour, minute) },
-                                at.substringBefore(':').toInt(), at.substringAfter(':').toInt(),
-                                android.text.format.DateFormat.is24HourFormat(ledger.activity)).show()
-                        }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Time · $at") }
                     }
                 }
             }
         }
-        HorizontalDivider()
-        Surface(color = MaterialTheme.colorScheme.background, tonalElevation = 2.dp) {
-            Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 8.dp)) {
-                if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error)
-                Action(if (limited) "Save category" else "Save $title", onClick = save)
+        if (exchangeVisible) {
+            OptionField("Offset an expense", exchangeOptions.entries.find { it.value == exchange }?.key ?: "Choose an expense",
+                exchangeOptions.keys.toList()) { exchange = exchangeOptions[it].orEmpty() }
+        }
+        if (!workflow && !limited && original != null) {
+            val selected = LocalDate.parse(day)
+            ExpoButton("Date · ${selected.format(DateTimeFormatter.ofPattern("d MMM yyyy"))}", {
+                DatePickerDialog(ledger.activity, pickerTheme, { _, y, m, d -> day = LocalDate.of(y, m + 1, d).toString() },
+                    selected.year, selected.monthValue - 1, selected.dayOfMonth).show()
+            }, Modifier.fillMaxWidth(), icon = "calendar-outline", outlined = true)
+        }
+        if (workflow) ExpoCard {
+            Column(verticalArrangement = Arrangement.spacedBy(15.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Box(Modifier.size(38.dp).background(colors.secondary, RoundedCornerShape(11.dp)),
+                        contentAlignment = Alignment.Center) { ExpoIcon("repeat-outline", 21, colors.text) }
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        ExpoText("Repeat automatically", 15, weight = FontWeight.SemiBold)
+                        ExpoText(when {
+                            !ledger.cloud -> "Sign in to run scheduled workflows."
+                            scheduleOn -> "Your days. Your time."
+                            else -> "Set a routine for this workflow."
+                        }, 12, colors.muted)
+                    }
+                    ExpoSwitch("Repeat automatically", scheduleOn, ledger.cloud) {
+                        scheduleOn = it
+                        if (it && days.isBlank()) days = "1,2,3,4,5"
+                    }
+                }
+                if (scheduleOn) {
+                    HorizontalDivider(color = colors.border)
+                    ExpoEntryGroup("REPEAT ON", compact = true) {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            listOf("Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat").forEachIndexed { index, label ->
+                                val selected = index.toString() in days.split(",")
+                                Row(Modifier.heightIn(min = 44.dp).clip(RoundedCornerShape(9.dp))
+                                    .background(if (selected) colors.primary else colors.background)
+                                    .border(1.dp, colors.border, RoundedCornerShape(9.dp))
+                                    .selectable(selected, role = Role.Button) {
+                                        val next = days.split(",").filter(String::isNotBlank)
+                                        days = (if (selected) next - index.toString() else next + index.toString()).sorted().joinToString(",")
+                                    }.semantics { contentDescription = "Repeat on $label" }.padding(horizontal = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically) {
+                                    ExpoText(label, 11, if (selected) colors.foreground else colors.muted, FontWeight.SemiBold)
+                                }
+                            }
+                        }
+                    }
+                    ExpoEntryGroup("At what time?", compact = true) {
+                        ExpoInput(at, { at = it.take(5) }, "10:00", label = "Schedule time", size = 22, radius = 10,
+                            options = KeyboardOptions(imeAction = ImeAction.Next), actions = nextField,
+                            background = colors.background)
+                        ExpoText("24-hour time · 10:00 is 10 AM", 11, colors.muted)
+                    }
+                    ExpoEntryGroup("Time zone", compact = true) {
+                        ExpoInput(zone, { zone = it }, "Time zone", label = "Schedule time zone", radius = 10,
+                            options = KeyboardOptions(imeAction = ImeAction.Done), actions = finishTyping,
+                            background = colors.background)
+                    }
+                    ExpoText("Records the amount automatically after this schedule syncs. Use “Not today” on Home to skip or undo one day. Times stay in this time zone.", 12, colors.muted)
+                }
+            }
+        }
+        if (error.isNotBlank()) ExpoText(error, color = colors.error)
+        val saveLabel = when {
+            limited -> "Save Review"
+            workflow && original != null -> "Save Workflow"
+            workflow -> "Create Workflow"
+            original != null -> "Save Changes"
+            else -> "Add Transaction"
+        }
+        ExpoButton(saveLabel, save, Modifier.fillMaxWidth().padding(top = 8.dp), radius = 12, size = 16, vertical = 16)
+    }
+}
+
+@Composable
+private fun ExpoEntryGroup(label: String, compact: Boolean = false, content: @Composable () -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(if (compact) 6.dp else 8.dp)) {
+        ExpoText(label, if (compact) 13 else 14, expoColors.muted, FontWeight.SemiBold)
+        content()
+    }
+}
+
+@Composable
+private fun ExpoEntryType(value: String, onChange: (String) -> Unit) {
+    val colors = expoColors
+    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        for (type in listOf("expense", "income")) {
+            val active = type == value
+            val expense = type == "expense"
+            val accent = if (expense) colors.error else colors.success
+            val ink = if (active) accent else colors.muted
+            val shape = RoundedCornerShape(12.dp)
+            Column(Modifier.weight(1f).clip(shape)
+                .background(if (!active) colors.card else if (expense) colors.errorBg else colors.successBg)
+                .border(2.dp, if (active) accent else colors.border, shape)
+                .selectable(active, role = Role.Button) { onChange(type) }.padding(16.dp),
+                horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                ExpoIcon(if (expense) "arrow-down" else "arrow-up", 24, ink)
+                ExpoText(type.titleCase(), color = ink, weight = FontWeight.SemiBold)
+            }
+        }
+    }
+}
+
+private val expenseCategories = mapOf(
+    "food" to ("restaurant-outline" to Color(0xfff97316)),
+    "transport" to ("car-outline" to Color(0xff3b82f6)),
+    "shopping" to ("bag-handle-outline" to Color(0xffec4899)),
+    "other" to ("ellipsis-horizontal-circle-outline" to Color(0xff6b7280)),
+    "salary" to ("briefcase-outline" to Color(0xff10b981)),
+    "gift" to ("gift-outline" to Color(0xffa855f7)),
+    "exchange" to ("swap-horizontal-outline" to Color(0xff0ea5e9))
+)
+private val customCategoryIcons = mapOf("bills" to "receipt-outline", "college" to "school-outline",
+    "family" to "people-outline", "fitness" to "barbell-outline", "travel" to "airplane-outline")
+
+@Composable
+private fun ExpoCategoryOptions(options: List<String>, saved: List<JSONObject>, value: String,
+    workflow: Boolean, onChange: (String) -> Unit) {
+    val colors = expoColors
+    @Composable
+    fun category(label: String, modifier: Modifier = Modifier) {
+        val key = label.lowercase(Locale.ROOT)
+        val active = label.equals(value, true)
+        val (icon, tint) = expenseCategories[key] ?: run {
+            val row = saved.firstOrNull { it.text("name").equals(label, true) }
+            val tint = runCatching { Color(android.graphics.Color.parseColor(row?.text("color"))) }.getOrDefault(Color(0xff6b7280))
+            (customCategoryIcons[key] ?: "pricetag-outline") to tint
+        }
+        val shape = RoundedCornerShape(if (workflow) 20.dp else 8.dp)
+        Row(modifier.heightIn(min = 44.dp).clip(shape).background(if (active) tint.copy(alpha = .10f) else colors.card)
+            .border(1.dp, if (active) tint else colors.border, shape).selectable(active, role = Role.Button) { onChange(label) }
+            .padding(horizontal = if (workflow) 16.dp else 12.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (!workflow) ExpoIcon(icon, 17, tint)
+            ExpoText(label.titleCase(), color = if (workflow) (if (active) tint else colors.muted) else colors.text)
+        }
+    }
+    if (workflow) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            options.forEach { category(it) }
+        }
+    } else BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val columns = if (maxWidth < 308.dp || LocalDensity.current.fontScale >= 1.5f) 1 else 2
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            options.chunked(columns).forEach { row ->
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    row.forEach { category(it, Modifier.weight(1f)) }
+                }
             }
         }
     }

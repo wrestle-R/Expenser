@@ -64,6 +64,7 @@ private val glyphs = mapOf(
     "time-outline" to 0xf5de,
     "cloud-download-outline" to 0xf258,
     "alert-circle-outline" to 0xf114,
+    "repeat-outline" to 0xf530,
     "pause-outline" to 0xf497,
     "play-outline" to 0xf4d6,
     "restaurant-outline" to 0xf536,

@@ -59,16 +59,19 @@ internal fun ExpoPaymentOption(method: String, selected: Boolean, compact: Boole
     val background = tint.copy(alpha = colors.accentAlpha)
     val shape = RoundedCornerShape(if (compact) 10.dp else 12.dp)
     Row(Modifier.fillMaxWidth().clip(shape)
-        .background(if (selected) background else Color.Transparent)
+        .background(if (selected) background else if (compact) Color.Transparent else colors.card)
         .border(1.dp, if (selected) tint else colors.border, shape)
         .clickable(role = Role.Button, onClick = onClick)
         .semantics { this.selected = selected }
-        .padding(if (compact) 10.dp else 14.dp),
+        .padding(if (compact) 10.dp else 16.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        Box(Modifier.background(background, RoundedCornerShape(8.dp)).padding(if (compact) 6.dp else 8.dp)) {
-            ExpoIcon(paymentIcons.getValue(method), if (compact) 18 else 20, tint)
-        }
-        ExpoText(paymentName(method), if (compact) 14 else 16, weight = FontWeight.Medium, modifier = Modifier.weight(1f))
+        if (compact) {
+            Box(Modifier.background(background, RoundedCornerShape(8.dp)).padding(6.dp)) {
+                ExpoIcon(paymentIcons.getValue(method), 18, tint)
+            }
+        } else ExpoIcon(paymentIcons[method] ?: "card", 24, if (selected) tint else colors.muted)
+        ExpoText(paymentName(method), if (compact) 14 else 16, if (selected && !compact) tint else colors.text,
+            FontWeight.Medium, modifier = Modifier.weight(1f))
         if (selected) ExpoIcon("checkmark-circle", 20, tint)
     }
 }

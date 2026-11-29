@@ -152,7 +152,6 @@ internal fun ExpenserRoot(activity: MainActivity, incoming: Intent?, clear: () -
     val isDark = when (theme) { "Light" -> false; "Dark" -> true; else -> isSystemInDarkTheme() }
     var message by remember { mutableStateOf("") }
     val snack = remember { SnackbarHostState() }
-    val scope = rememberCoroutineScope()
 
     fun open(route: String, item: JSONObject? = null, workflow: JSONObject? = null) {
         val next = if (route == "Needs category") "Transactions" else route
@@ -191,10 +190,6 @@ internal fun ExpenserRoot(activity: MainActivity, incoming: Intent?, clear: () -
     }
     LaunchedEffect(incoming) {
         val intent = incoming ?: return@LaunchedEffect
-        if (intent.data?.host == "sign-in") {
-            val signedIn = runCatching { withContext(Dispatchers.IO) { app.remote.finishGoogle(intent.data!!) } }.getOrDefault(false)
-            if (!signedIn) message = "Google sign-in could not be completed." else selectTab("Home")
-        }
         if (intent.getStringExtra("owner") == owner) {
             intent.getStringExtra("transaction")?.let { id ->
                 data.get(owner, "transactions", id)?.let { open("Edit transaction", it) }
@@ -500,14 +495,6 @@ private fun AuthPage(page: String, ledger: Ledger, go: (String) -> Unit, local: 
                 }
                 ExpoButton(if (busy) "Please wait" else if (creating) "Create Account" else "Sign In", ::submit,
                     Modifier.fillMaxWidth().padding(top = 8.dp), radius = 12, size = 16, vertical = 16, enabled = !busy)
-                if (!creating) ExpoButton("Continue with Google", {
-                    scope.launch {
-                        runCatching {
-                            val url = withContext(Dispatchers.IO) { ledger.app.remote.googleUrl() }
-                            ledger.activity.startActivity(Intent(Intent.ACTION_VIEW, url))
-                        }.onFailure { error = "Google sign-in could not open." }
-                    }
-                }, Modifier.fillMaxWidth(), radius = 12, size = 16, vertical = 17, outlined = true, enabled = !busy)
             }
             Row(Modifier.fillMaxWidth().padding(top = 24.dp), horizontalArrangement = Arrangement.Center) {
                 ExpoText(if (creating) "Already have an account? " else "No account? ", color = colors.muted)

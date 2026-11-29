@@ -8,8 +8,6 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
 import java.io.IOException
-import java.security.MessageDigest
-import java.security.SecureRandom
 import java.time.Instant
 import java.util.concurrent.TimeUnit
 
@@ -48,28 +46,6 @@ internal class Remote(private val data: LocalData) {
         val payload = json("email" to email, "password" to password)
         val result = if (name == null) auth("token?grant_type=password", payload)
         else auth("signup", payload.put("data", json("name" to name, "full_name" to name)))
-        return saveSession(result)
-    }
-
-    fun googleUrl(): Uri {
-        val verifier = ByteArray(32).also(SecureRandom()::nextBytes).urlBase64()
-        val challenge = MessageDigest.getInstance("SHA-256").digest(verifier.toByteArray()).urlBase64()
-        data.put("app", "settings", "oauth", json("verifier" to verifier))
-        return Uri.parse("${BuildConfig.SUPABASE_URL.trimEnd('/')}/auth/v1/authorize").buildUpon()
-            .appendQueryParameter("provider", "google")
-            .appendQueryParameter("redirect_to", "expenser-lite://sign-in")
-            .appendQueryParameter("code_challenge", challenge)
-            .appendQueryParameter("code_challenge_method", "s256").build()
-    }
-
-    @Synchronized
-    fun finishGoogle(uri: Uri): Boolean {
-        if (uri.scheme != "expenser-lite" || uri.authority != "sign-in" || !uri.path.isNullOrEmpty() ||
-            uri.fragment != null || uri.getQueryParameter("error") != null) return false
-        val code = uri.getQueryParameters("code").singleOrNull()?.takeIf { it.isNotBlank() } ?: return false
-        val verifier = data.get("app", "settings", "oauth")?.text("verifier") ?: return false
-        val result = auth("token?grant_type=pkce", json("auth_code" to code, "code_verifier" to verifier))
-        data.remove("app", "settings", "oauth")
         return saveSession(result)
     }
 

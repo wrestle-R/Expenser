@@ -391,7 +391,7 @@ internal fun ExpoModal(close: () -> Unit, maxWidth: Int = 520, padding: Int = 20
         val window = (androidx.compose.ui.platform.LocalView.current.parent as? androidx.compose.ui.window.DialogWindowProvider)?.window
         SideEffect { window?.setDimAmount(0f) }
         BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            val gutter = if (maxWidth < 380.dp) 12.dp else 20.dp
+            val gutter = if (this.maxWidth < 380.dp) 12.dp else 20.dp
             Box(Modifier.fillMaxSize().background(if (isDark) Color.Black.copy(alpha = .74f) else Color(0x700f172a))
                 .clickable(role = Role.Button, onClick = close).semantics { contentDescription = "Close modal" })
             Box(Modifier.fillMaxSize().safeDrawingPadding().imePadding().padding(horizontal = gutter, vertical = 12.dp),

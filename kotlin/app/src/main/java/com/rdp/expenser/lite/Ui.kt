@@ -473,20 +473,21 @@ private fun AuthPage(page: String, ledger: Ledger, go: (String) -> Unit, local: 
                     .background(colors.errorBg, RoundedCornerShape(12.dp)).padding(14.dp))
                 Spacer(Modifier.height(16.dp))
             }
-            Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            val fieldPadding = PaddingValues(horizontal = 16.dp, vertical = 15.dp)
+            Column(verticalArrangement = Arrangement.spacedBy(17.dp)) {
                 if (creating) AuthField("Name") {
-                    ExpoInput(name, { name = it }, "Your name", label = "Name",
+                    ExpoInput(name, { name = it }, "Your name", label = "Name", padding = fieldPadding,
                         options = KeyboardOptions(imeAction = ImeAction.Next),
                         actions = KeyboardActions(onNext = { focus.moveFocus(FocusDirection.Next) }))
                 }
                 AuthField("Email") {
-                    ExpoInput(email, { email = it }, "you@example.com", label = "Email",
+                    ExpoInput(email, { email = it }, "you@example.com", label = "Email", padding = fieldPadding,
                         options = KeyboardOptions(keyboardType = KeyboardType.Email, imeAction = ImeAction.Next),
                         actions = KeyboardActions(onNext = { focus.moveFocus(FocusDirection.Next) }))
                 }
                 AuthField("Password") {
                     ExpoInput(password, { password = it },
-                        if (creating) "At least 6 characters" else "Enter your password", label = "Password",
+                        if (creating) "At least 6 characters" else "Enter your password", label = "Password", padding = fieldPadding,
                         options = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Go),
                         actions = KeyboardActions(onGo = { submit() }),
                         transformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
@@ -506,7 +507,7 @@ private fun AuthPage(page: String, ledger: Ledger, go: (String) -> Unit, local: 
                             ledger.activity.startActivity(Intent(Intent.ACTION_VIEW, url))
                         }.onFailure { error = "Google sign-in could not open." }
                     }
-                }, Modifier.fillMaxWidth(), radius = 12, size = 16, vertical = 16, outlined = true, enabled = !busy)
+                }, Modifier.fillMaxWidth(), radius = 12, size = 16, vertical = 17, outlined = true, enabled = !busy)
             }
             Row(Modifier.fillMaxWidth().padding(top = 24.dp), horizontalArrangement = Arrangement.Center) {
                 ExpoText(if (creating) "Already have an account? " else "No account? ", color = colors.muted)

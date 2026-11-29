@@ -34,6 +34,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import kotlinx.coroutines.Dispatchers
@@ -463,7 +464,8 @@ private fun AuthPage(page: String, ledger: Ledger, go: (String) -> Unit, local: 
                     ExpoIcon("wallet-outline", 28, colors.foreground)
                 }
                 Spacer(Modifier.height(16.dp))
-                ExpoText(if (creating) "Create account" else "Expenser", 30, weight = FontWeight.SemiBold)
+                ExpoText(if (creating) "Create account" else "Expenser", 30, weight = FontWeight.SemiBold,
+                    letterSpacing = (-0.8).sp)
                 Spacer(Modifier.height(8.dp))
                 ExpoText(if (creating) "Start with email and password" else "Sign in to continue", 16, colors.muted)
             }

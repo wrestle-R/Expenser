@@ -25,11 +25,13 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
@@ -87,9 +89,10 @@ internal fun onlineStatus(): Boolean {
 @Composable
 internal fun ExpoText(text: String, size: Int = 14, color: Color = expoColors.text,
     weight: FontWeight = FontWeight.Normal, modifier: Modifier = Modifier, lines: Int = Int.MAX_VALUE,
-    align: TextAlign? = null) {
+    align: TextAlign? = null, letterSpacing: TextUnit = TextUnit.Unspecified) {
     Text(text, modifier, color = color, textAlign = align, maxLines = lines, overflow = TextOverflow.Ellipsis,
-        style = TextStyle(fontSize = size.sp, fontWeight = weight, lineHeight = (size * 1.27).sp))
+        style = TextStyle(fontSize = size.sp, fontWeight = weight, letterSpacing = letterSpacing,
+            platformStyle = PlatformTextStyle(includeFontPadding = true)))
 }
 
 @Composable
@@ -156,7 +159,8 @@ internal fun ExpoInput(value: String, changed: (String) -> Unit, placeholder: St
     val colors = expoColors
     val shape = RoundedCornerShape(radius.dp)
     BasicTextField(value, changed, modifier.fillMaxWidth().semantics { contentDescription = label },
-        singleLine = true, textStyle = TextStyle(color = colors.text, fontSize = size.sp, lineHeight = (size * 1.25).sp),
+        singleLine = true, textStyle = TextStyle(color = colors.text, fontSize = size.sp,
+            platformStyle = PlatformTextStyle(includeFontPadding = true)),
         cursorBrush = SolidColor(colors.primary), keyboardOptions = options, keyboardActions = actions,
         visualTransformation = transformation, decorationBox = { inner ->
             Row(Modifier.fillMaxWidth().clip(shape).background(background).border(1.dp, colors.border, shape).padding(padding),

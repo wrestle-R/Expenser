@@ -345,52 +345,87 @@ private fun EmptyLedger(icon: String, title: String, action: String, onAction: (
 internal fun WorkflowPage(ledger: Ledger, revision: Long, go: (String) -> Unit,
     edit: (JSONObject) -> Unit, log: (JSONObject) -> Unit) {
     val workflows = remember(revision, ledger) { ledger.data.list(ledger.owner, "workflows") }
-    val events = remember(revision, ledger) { ledger.data.list(ledger.owner, "events") }
-    var skip by remember { mutableStateOf<JSONObject?>(null) }
-    PageBody {
-        Action("Add workflow") { go("Add workflow") }
-        if (events.isNotEmpty()) {
-            Heading("Today's schedule")
-            for (event in events) Panel {
-                Heading(event.text("name"))
-                val localTime = runCatching {
-                    java.time.Instant.parse(event.text("scheduledAt")).atZone(java.time.ZoneId.of(event.text("timeZone")))
-                        .format(java.time.format.DateTimeFormatter.ofLocalizedTime(java.time.format.FormatStyle.SHORT))
-                }.getOrDefault("")
-                Muted(listOf(localTime, event.text("status").titleCase()).filter(String::isNotBlank).joinToString(" · "))
-                if (event.text("status") != "skipped") TextButton(onClick = { skip = event }) { Text("Skip today") }
-            }
+    val hidden = ledger.setting("privacy").optBoolean("hidden")
+    val online = onlineStatus()
+    val colors = expoColors
+    var deleting by remember { mutableStateOf<JSONObject?>(null) }
+    Column(Modifier.fillMaxSize()) {
+        ExpoHeader("Workflows", "Quick actions for recurring transactions") {
+            PrivacyAction(ledger, hidden)
+            StatusDot(if (online) colors.success else colors.error, 10)
+            Spacer(Modifier.width(4.dp))
+            ExpoButton("Add", { go("Add workflow") }, icon = "add")
         }
-        if (workflows.isEmpty()) Panel {
-            Heading("Save a recurring transaction")
-            Muted("Use a workflow to fill in an entry again or schedule it for specific days.")
-        }
-        for (row in workflows) {
-            val schedule = row.optJSONObject("schedule")
-            Panel {
-                Heading(row.text("name"))
-                val amount = if (row.has("amount") && !row.isNull("amount")) money(row.number("amount")) else "Enter amount when logging"
-                Muted("${row.text("category")} · $amount")
-                if (schedule != null) {
-                    Muted(if (schedule.optBoolean("enabled")) "Scheduled at ${schedule.text("time")}" else "Schedule paused")
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = { log(row) }) { Text("Log") }
-                    TextButton(onClick = { edit(row) }) { Text("Edit") }
-                    if (schedule != null) TextButton(onClick = {
-                        val next = row.copy().put("schedule", schedule.copy().put("enabled", !schedule.optBoolean("enabled")))
-                        ledger.save("workflows", next, row)
-                    }) { Text(if (schedule.optBoolean("enabled")) "Pause" else "Resume") }
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            if (workflows.isEmpty()) {
+                EmptyLedger("flash-outline", "No workflows yet", "Create your first workflow", { go("Add workflow") },
+                    "Create workflows for quick recurring transactions")
+            }
+            for (item in workflows) {
+                val schedule = item.optJSONObject("schedule")
+                val income = item.text("type") == "income"
+                val ink = if (income) colors.success else colors.error
+                val method = item.text("paymentMethod")
+                ExpoCard(onClick = { log(item) }) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Column(Modifier.weight(1f)) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Box(Modifier.background(ink.copy(alpha = colors.accentAlpha), RoundedCornerShape(8.dp)).padding(8.dp)) {
+                                    ExpoIcon("flash", 16, ink)
+                                }
+                                ExpoText(item.text("name"), 16, weight = FontWeight.SemiBold)
+                            }
+                            val scheduleText = schedule?.let {
+                                val days = it.optJSONArray("days").strings().mapNotNull { day ->
+                                    day.toIntOrNull()?.let(listOf("Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat")::getOrNull)
+                                }.joinToString(", ")
+                                (if (it.optBoolean("enabled", true)) "" else "Paused · ") +
+                                    "$days at ${it.text("time")} (${it.text("timeZone")})"
+                            }
+                            ExpoText(listOfNotNull(item.text("description").ifBlank { null }, scheduleText).joinToString(" · "),
+                                color = colors.muted, modifier = Modifier.padding(vertical = 8.dp), lines = 2)
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                WorkflowTag(paymentName(method), colors.payment(method),
+                                    colors.payment(method).copy(alpha = colors.accentAlpha), paymentIcons[method])
+                                WorkflowTag(item.text("category"), colors.muted, colors.secondary)
+                                if (item.number("splitAmount") > 0) WorkflowTag("Split: " + ledgerAmount(item.number("splitAmount"), hidden),
+                                    colors.splitwise, colors.splitwise.copy(alpha = colors.accentAlpha))
+                            }
+                        }
+                        Column(horizontalAlignment = Alignment.End) {
+                            if (item.number("amount") > 0) ExpoText(signedAmount(item, hidden), 18, ink, FontWeight.Bold)
+                            ExpoIconButton("create-outline", "Edit workflow", { edit(item) }, tint = colors.muted)
+                            if (schedule != null) {
+                                val enabled = schedule.optBoolean("enabled", true)
+                                ExpoIconButton(if (enabled) "pause-outline" else "play-outline",
+                                    if (enabled) "Pause schedule" else "Resume schedule",
+                                    {
+                                        ledger.save("workflows", item.copy().put("schedule", schedule.copy().put("enabled", !enabled)), item)
+                                    }, tint = colors.muted)
+                            }
+                            ExpoIconButton("trash-outline", "Delete workflow", { deleting = item }, 18, colors.error)
+                        }
+                    }
                 }
             }
+            Spacer(Modifier.height(12.dp))
         }
     }
-    skip?.let { event ->
-        Confirm("Skip this occurrence?", "Future occurrences will still run.", "Skip today", { skip = null }) {
-            ledger.action("events", event.copy().put("status", "skipped"), json(
-                "workflowId" to event.text("workflowId"), "localDate" to event.text("localDate"), "action" to "skip"))
-            skip = null
+    deleting?.let { item ->
+        Confirm("Delete Workflow", "Are you sure you want to delete \"${item.text("name")}\"?", "Delete", { deleting = null }) {
+            ledger.delete("workflows", item.text("_id"))
+            deleting = null
         }
+    }
+}
+
+@Composable
+private fun WorkflowTag(label: String, ink: Color, background: Color, icon: String? = null) {
+    Row(Modifier.background(background, RoundedCornerShape(6.dp)).padding(horizontal = 8.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        if (icon != null) ExpoIcon(icon, 12, ink)
+        ExpoText(label, 12, ink)
     }
 }
 

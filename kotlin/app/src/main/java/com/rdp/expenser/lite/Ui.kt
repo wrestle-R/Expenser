@@ -6,6 +6,8 @@ import android.content.Intent
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.ui.semantics.Role
@@ -141,7 +143,9 @@ internal fun ExpenserRoot(activity: MainActivity, incoming: Intent?, clear: () -
     val revision by data.revision.collectAsState()
     val owner = remember(revision) { app.remote.owner() ?: DEVICE_OWNER }
     val ledger = remember(owner) { Ledger(activity, owner) }
-    var page by rememberSaveable { mutableStateOf("Sign in") }
+    var page by rememberSaveable {
+        mutableStateOf(if (ledger.setting("start").optBoolean("local")) "Home" else "Sign in")
+    }
     var history by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
     var reviewFilter by rememberSaveable { mutableStateOf(false) }
     var editor by rememberSaveable { mutableStateOf<String?>(null) }
@@ -177,10 +181,8 @@ internal fun ExpenserRoot(activity: MainActivity, incoming: Intent?, clear: () -
 
     LaunchedEffect(owner) {
         if (owner != DEVICE_OWNER) {
-            if (page in listOf("Start", "Sign in", "Create account")) selectTab("Home")
+            if (page in listOf("Sign in", "Create account")) selectTab("Home")
             SyncWorker.enqueue(activity)
-        } else if (page == "Sign in" && ledger.setting("start").optBoolean("local")) {
-            page = "Home"
         }
         refreshWidgets(activity)
     }
@@ -218,7 +220,7 @@ internal fun ExpenserRoot(activity: MainActivity, incoming: Intent?, clear: () -
         val rootPage = page in supportedTabs
         Scaffold(
             topBar = {
-                if (!rootPage && page !in listOf("Start", "Sign in", "Create account")) {
+                if (!rootPage && page !in listOf("Sign in", "Create account")) {
                     TopAppBar(
                         title = { Text(when (page) {
                             "Add transaction" -> "Add Transaction"
@@ -254,7 +256,7 @@ internal fun ExpenserRoot(activity: MainActivity, incoming: Intent?, clear: () -
                 val workflow = remember(draftWorkflow) { draftWorkflow?.let { JSONObject(it) } }
                 key(page) {
                     when (page) {
-                        "Start", "Sign in", "Create account" -> AuthPage(page, ledger, go, {
+                        "Sign in", "Create account" -> AuthPage(page, ledger, go, {
                             ledger.setting("start", json("local" to true))
                             selectTab("Home")
                         }, { message = it }, { selectTab("Home") })
@@ -269,7 +271,7 @@ internal fun ExpenserRoot(activity: MainActivity, incoming: Intent?, clear: () -
                             ledger.setting("theme", json("mode" to mode))
                         }, {
                             app.remote.signOut()
-                            selectTab("Start")
+                            selectTab("Sign in")
                         })
                         "Bank SMS import" -> SmsPage(ledger, revision, go) { message = it }
                         "SMS review" -> ReviewPage(ledger, revision) {
@@ -436,49 +438,81 @@ private fun AuthPage(page: String, ledger: Ledger, go: (String) -> Unit, local: 
             }
         }
     }
-    PageBody {
-        Spacer(Modifier.height(24.dp))
-        Icon(Icons.Outlined.AccountBalanceWallet, null, Modifier.size(36.dp))
-        if (page == "Start") Text("Expenser", style = MaterialTheme.typography.headlineLarge,
-            fontWeight = FontWeight.Bold)
-        if (page == "Start") {
-            Muted("Track spending and review bank transactions.")
-            Action("Sign in") { go("Sign in") }
-            OutlinedButton(onClick = { go("Create account") }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Create account") }
-            TextButton(onClick = local, modifier = Modifier.fillMaxWidth()) { Text("Continue on this device") }
-        } else {
-            Muted(if (creating) "Start with email and password." else "Sign in to sync your transactions across devices.")
-            if (creating) OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Name") },
-                modifier = Modifier.fillMaxWidth(), singleLine = true,
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
-                keyboardActions = KeyboardActions(onNext = { focus.moveFocus(FocusDirection.Next) }))
-            OutlinedTextField(value = email, onValueChange = { email = it }, label = { Text("Email") },
-                modifier = Modifier.fillMaxWidth(), singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email, imeAction = ImeAction.Next),
-                keyboardActions = KeyboardActions(onNext = { focus.moveFocus(FocusDirection.Next) }))
-            OutlinedTextField(value = password, onValueChange = { password = it }, label = { Text("Password") },
-                modifier = Modifier.fillMaxWidth(), singleLine = true,
-                supportingText = if (creating) ({ Text("At least 6 characters") }) else null,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
-                keyboardActions = KeyboardActions(onDone = { submit() }),
-                visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
-                trailingIcon = { IconButton(onClick = { showPassword = !showPassword }) {
-                    Icon(if (showPassword) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
-                        if (showPassword) "Hide password" else "Show password")
-                } })
-            if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error)
-            Action(if (busy) "Please wait" else if (creating) "Create account" else "Sign in", !busy, ::submit)
-            if (!creating) OutlinedButton(onClick = {
-                scope.launch {
-                    runCatching {
-                        val url = withContext(Dispatchers.IO) { ledger.app.remote.googleUrl() }
-                        ledger.activity.startActivity(Intent(Intent.ACTION_VIEW, url))
-                    }.onFailure { error = "Google sign-in could not open." }
+    val colors = expoColors
+    val online = onlineStatus()
+    BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+        val height = maxHeight
+        Column(
+            Modifier.widthIn(max = 440.dp).fillMaxWidth().verticalScroll(rememberScrollState())
+                .heightIn(min = height).padding(horizontal = 24.dp, vertical = 24.dp),
+            verticalArrangement = Arrangement.Center
+        ) {
+            Column(Modifier.fillMaxWidth().padding(bottom = 32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                Box(Modifier.size(56.dp).background(colors.primary, RoundedCornerShape(16.dp)),
+                    contentAlignment = Alignment.Center) {
+                    ExpoIcon("wallet-outline", 28, colors.foreground)
                 }
-            }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Continue with Google") }
-            TextButton(onClick = { go(if (creating) "Sign in" else "Create account") }, modifier = Modifier.fillMaxWidth()) {
-                Text(if (creating) "Already have an account? Sign in" else "Create an account")
+                Spacer(Modifier.height(16.dp))
+                ExpoText(if (creating) "Create account" else "Expenser", 30, weight = FontWeight.SemiBold)
+                Spacer(Modifier.height(8.dp))
+                ExpoText(if (creating) "Start with email and password" else "Sign in to continue", 16, colors.muted)
+            }
+            if (error.isNotBlank()) {
+                ExpoText(error, color = colors.error, modifier = Modifier.fillMaxWidth()
+                    .background(colors.errorBg, RoundedCornerShape(12.dp)).padding(14.dp))
+                Spacer(Modifier.height(16.dp))
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                if (creating) AuthField("Name") {
+                    ExpoInput(name, { name = it }, "Your name", label = "Name",
+                        options = KeyboardOptions(imeAction = ImeAction.Next),
+                        actions = KeyboardActions(onNext = { focus.moveFocus(FocusDirection.Next) }))
+                }
+                AuthField("Email") {
+                    ExpoInput(email, { email = it }, "you@example.com", label = "Email",
+                        options = KeyboardOptions(keyboardType = KeyboardType.Email, imeAction = ImeAction.Next),
+                        actions = KeyboardActions(onNext = { focus.moveFocus(FocusDirection.Next) }))
+                }
+                AuthField("Password") {
+                    ExpoInput(password, { password = it },
+                        if (creating) "At least 6 characters" else "Enter your password", label = "Password",
+                        options = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Go),
+                        actions = KeyboardActions(onGo = { submit() }),
+                        transformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
+                        trailing = {
+                            Box(Modifier.clickable { showPassword = !showPassword }) {
+                                ExpoIcon(if (showPassword) "eye-off-outline" else "eye-outline", 20, colors.muted,
+                                    if (showPassword) "Hide password" else "Show password")
+                            }
+                        })
+                }
+                ExpoButton(if (busy) "Please wait" else if (creating) "Create Account" else "Sign In", ::submit,
+                    Modifier.fillMaxWidth().padding(top = 8.dp), radius = 12, size = 16, vertical = 16, enabled = !busy)
+                if (!creating) ExpoButton("Continue with Google", {
+                    scope.launch {
+                        runCatching {
+                            val url = withContext(Dispatchers.IO) { ledger.app.remote.googleUrl() }
+                            ledger.activity.startActivity(Intent(Intent.ACTION_VIEW, url))
+                        }.onFailure { error = "Google sign-in could not open." }
+                    }
+                }, Modifier.fillMaxWidth(), radius = 12, size = 16, vertical = 16, outlined = true, enabled = !busy)
+            }
+            Row(Modifier.fillMaxWidth().padding(top = 24.dp), horizontalArrangement = Arrangement.Center) {
+                ExpoText(if (creating) "Already have an account? " else "No account? ", color = colors.muted)
+                ExpoText(if (creating) "Sign in" else "Create one", color = colors.primary, weight = FontWeight.SemiBold,
+                    modifier = Modifier.clickable { go(if (creating) "Sign in" else "Create account") })
+            }
+            if (!online && !creating) {
+                TextButton(onClick = local, modifier = Modifier.fillMaxWidth()) { Text("Continue on this device") }
             }
         }
+    }
+}
+
+@Composable
+private fun AuthField(label: String, content: @Composable () -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        ExpoText(label, weight = FontWeight.Medium)
+        content()
     }
 }

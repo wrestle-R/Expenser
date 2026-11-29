@@ -22,7 +22,7 @@ jobs:
       - uses: android-actions/setup-android@138b5fb1cf087fdb4c5f3c621466fe304d0cf2e3 # v4.0.3
       - run: sdkmanager 'platforms;android-36' 'build-tools;36.0.0'
       - uses: gradle/actions/setup-gradle@v4
-      - run: ./gradlew --no-daemon --max-workers=2 testDebugUnitTest lintDebug assembleDebug
+      - run: ./gradlew --no-daemon --max-workers=2 testDebugUnitTest assembleDebug
         working-directory: kotlin
       - uses: actions/upload-artifact@v4
         with:
@@ -44,3 +44,5 @@ jobs:
           name: expenser-emulator-fixtures
           path: ${{ runner.temp }}/expenser-emulator/
           if-no-files-found: error
+      - run: ./gradlew --no-daemon --max-workers=2 lintDebug
+        working-directory: kotlin

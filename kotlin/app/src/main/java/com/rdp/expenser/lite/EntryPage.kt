@@ -5,6 +5,7 @@ package com.rdp.expenser.lite
 import android.app.DatePickerDialog
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
@@ -31,6 +32,8 @@ import androidx.compose.ui.semantics.semantics
 import java.time.format.DateTimeFormatter
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import org.json.JSONArray
 import org.json.JSONObject
 import java.time.Instant
@@ -54,10 +57,11 @@ internal fun NumericField(label: String, value: String, modifier: Modifier = Mod
 
 @Composable
 internal fun EntryPage(ledger: Ledger, revision: Long, workflow: Boolean, original: JSONObject?,
-    preset: JSONObject?, done: () -> Unit) {
+    preset: JSONObject?, done: () -> Unit, delete: (() -> Unit)? = null) {
     val source = original ?: preset ?: JSONObject()
     val schedule = source.optJSONObject("schedule")
     val limited = original?.text("reviewStatus") == "needs_category" && !workflow
+    val modal = delete != null
     val eventType = preset?.text("eventType").orEmpty()
     val suggestedType = if (Regex("credit|refund|reversal|lien_removed", RegexOption.IGNORE_CASE).containsMatchIn(eventType)) "income" else "expense"
     var type by rememberSaveable { mutableStateOf(source.text("type").ifBlank { suggestedType }) }
@@ -168,12 +172,16 @@ internal fun EntryPage(ledger: Ledger, revision: Long, workflow: Boolean, origin
                 it.equals("Exchange", true) && (limited || !workflow && original == null)
             }
     }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())
-        .padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 48.dp),
-        verticalArrangement = Arrangement.spacedBy(20.dp)) {
+    val padding = if (modal) PaddingValues(bottom = 4.dp)
+        else PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 48.dp)
+    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(padding),
+        verticalArrangement = Arrangement.spacedBy(if (modal) 14.dp else 20.dp)) {
         if (limited) {
-            ExpoCard(padding = PaddingValues(12.dp)) {
-                ExpoText("Bank import pending review", 13, colors.warning, FontWeight.Bold)
+            val shape = RoundedCornerShape(12.dp)
+            Column(Modifier.fillMaxWidth().background(colors.warningBg, shape)
+                .border(1.dp, colors.warning.copy(alpha = .2f), shape).padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                ExpoText("Category needed", 13, colors.warning, FontWeight.Bold)
                 ExpoText(source.label(), 16, weight = FontWeight.SemiBold)
                 val account = source.text("importedAccountSuffix").takeIf(String::isNotBlank)?.let { " •••• $it" }.orEmpty()
                 val timestamp = runCatching { Instant.parse(source.text("date")).atZone(ZoneId.systemDefault())
@@ -187,17 +195,19 @@ internal fun EntryPage(ledger: Ledger, revision: Long, workflow: Boolean, origin
                 options = KeyboardOptions(imeAction = ImeAction.Next), actions = nextField)
         }
         if (!limited) {
-            ExpoEntryGroup("Transaction Type") {
-                ExpoEntryType(type) {
-                    if (type != it) category = ""
-                    type = it
-                }
+            val setType: (String) -> Unit = {
+                if (type != it) category = ""
+                type = it
             }
+            if (modal) ExpoEntryType(type, compact = true, onChange = setType)
+            else ExpoEntryGroup("Transaction Type") { ExpoEntryType(type, onChange = setType) }
             val amountLabel = if (workflow) "Default Amount (Optional)" else "Amount"
-            ExpoEntryGroup(amountLabel) {
-                ExpoInput(amount, { amount = it }, "0", label = amountLabel, size = 24, background = colors.card,
-                    padding = PaddingValues(16.dp), options = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Next),
-                    actions = nextField, prefix = "₹")
+            ExpoEntryGroup(amountLabel, compact = modal) {
+                ExpoInput(amount, { amount = it }, "0", label = amountLabel, size = if (modal) 18 else 24,
+                    background = if (modal) colors.background else colors.card,
+                    padding = PaddingValues(if (modal) 12.dp else 16.dp),
+                    options = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Next),
+                    actions = nextField, prefix = if (modal) null else "₹")
             }
         }
         if (preset?.text("message")?.isNotBlank() == true) {
@@ -205,19 +215,36 @@ internal fun EntryPage(ledger: Ledger, revision: Long, workflow: Boolean, origin
             ExpoButton(if (showMessage) "Hide original SMS" else "Show original SMS", { showMessage = !showMessage }, outlined = true)
             if (showMessage) ExpoText(preset.text("message"), color = colors.muted)
         }
-        ExpoEntryGroup("Description (optional)") {
+        ExpoEntryGroup("Description (optional)", compact = modal) {
             ExpoInput(description, { description = it }, if (workflow) "What is this workflow for?" else "What was this for?",
-                label = "Description (optional)", background = colors.card,
+                label = "Description (optional)", size = if (modal) 14 else 16,
+                padding = if (modal) PaddingValues(12.dp) else PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+                background = if (modal) colors.background else colors.card,
                 options = KeyboardOptions(imeAction = ImeAction.Done), actions = finishTyping)
         }
         ExpoEntryGroup("Category") {
             ExpoCategoryOptions(categoryOptions, savedCategories, category, workflow) { category = it }
         }
-        if (!limited) ExpoEntryGroup("Payment Method") {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                (ledger.methods + method).distinct().forEach { key ->
-                    ExpoPaymentOption(key, key == method) { method = key }
+        if (!limited) ExpoEntryGroup("Payment Method", compact = modal) {
+            val methods = (ledger.methods + method).distinct()
+            if (modal) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    methods.forEach { key ->
+                        val active = key == method
+                        val tint = colors.payment(key)
+                        val shape = RoundedCornerShape(10.dp)
+                        Row(Modifier.heightIn(min = 42.dp).clip(shape)
+                            .background(if (active) tint.copy(alpha = colors.accentAlpha) else colors.background)
+                            .border(1.dp, if (active) tint else colors.border, shape)
+                            .selectable(active, role = Role.Button) { method = key }.padding(horizontal = 10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                            ExpoIcon(paymentIcons[key] ?: "card", 16, if (active) tint else colors.muted)
+                            ExpoText(paymentName(key), 13)
+                        }
+                    }
                 }
+            } else Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                methods.forEach { key -> ExpoPaymentOption(key, key == method) { method = key } }
             }
         }
         if (!limited && type == "expense" && ("splitwise" in ledger.methods || splitOn)) {
@@ -320,6 +347,41 @@ internal fun EntryPage(ledger: Ledger, revision: Long, workflow: Boolean, origin
             else -> "Add Transaction"
         }
         ExpoButton(saveLabel, save, Modifier.fillMaxWidth().padding(top = 8.dp), radius = 12, size = 16, vertical = 16)
+        if (delete != null && !limited) Box(Modifier.fillMaxWidth().heightIn(min = 44.dp)
+            .clickable(role = Role.Button, onClick = delete), contentAlignment = Alignment.Center) {
+            ExpoText("Delete transaction", 15, colors.error, FontWeight.SemiBold)
+        }
+    }
+}
+
+@Composable
+internal fun TransactionEditor(ledger: Ledger, revision: Long, original: JSONObject, close: () -> Unit, delete: () -> Unit) {
+    val colors = expoColors
+    val review = original.text("reviewStatus") == "needs_category"
+    val isDark = colors.background.luminance() < .5f
+    Dialog(onDismissRequest = close,
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+        val window = (androidx.compose.ui.platform.LocalView.current.parent as? androidx.compose.ui.window.DialogWindowProvider)?.window
+        SideEffect { window?.setDimAmount(0f) }
+        BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            val gutter = if (maxWidth < 380.dp) 12.dp else 20.dp
+            Box(Modifier.fillMaxSize().background(if (isDark) Color.Black.copy(alpha = .74f) else Color(0x70101a2a))
+                .clickable(role = Role.Button, onClick = close).semantics { contentDescription = "Close modal" })
+            Box(Modifier.fillMaxSize().safeDrawingPadding().imePadding().padding(horizontal = gutter, vertical = 12.dp),
+                contentAlignment = Alignment.Center) {
+                ExpoCard(Modifier.widthIn(max = 520.dp), radius = 20, padding = PaddingValues(20.dp)) {
+                    Row(Modifier.fillMaxWidth().padding(bottom = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            ExpoText(if (review) "Choose a Category" else "Edit Transaction", 18, weight = FontWeight.Bold)
+                            ExpoText(if (review) "Categorize this bank import. The description is optional."
+                                else "Update the transaction details.", 12, colors.muted)
+                        }
+                        ExpoIconButton("close", "Close", close, 24, colors.muted)
+                    }
+                    EntryPage(ledger, revision, false, original, null, close, delete)
+                }
+            }
+        }
     }
 }
 
@@ -332,22 +394,23 @@ private fun ExpoEntryGroup(label: String, compact: Boolean = false, content: @Co
 }
 
 @Composable
-private fun ExpoEntryType(value: String, onChange: (String) -> Unit) {
+private fun ExpoEntryType(value: String, compact: Boolean = false, onChange: (String) -> Unit) {
     val colors = expoColors
-    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+    Row(horizontalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 12.dp)) {
         for (type in listOf("expense", "income")) {
             val active = type == value
             val expense = type == "expense"
             val accent = if (expense) colors.error else colors.success
             val ink = if (active) accent else colors.muted
-            val shape = RoundedCornerShape(12.dp)
+            val shape = RoundedCornerShape(if (compact) 10.dp else 12.dp)
             Column(Modifier.weight(1f).clip(shape)
                 .background(if (!active) colors.card else if (expense) colors.errorBg else colors.successBg)
                 .border(2.dp, if (active) accent else colors.border, shape)
-                .selectable(active, role = Role.Button) { onChange(type) }.padding(16.dp),
-                horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                ExpoIcon(if (expense) "arrow-down" else "arrow-up", 24, ink)
-                ExpoText(type.titleCase(), color = ink, weight = FontWeight.SemiBold)
+                .selectable(active, role = Role.Button) { onChange(type) }.padding(if (compact) 12.dp else 16.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 8.dp)) {
+                ExpoIcon(if (expense) "arrow-down" else "arrow-up", if (compact) 18 else 24, ink)
+                ExpoText(type.titleCase(), if (compact) 12 else 14, ink, FontWeight.SemiBold)
             }
         }
     }

@@ -217,7 +217,10 @@ internal fun ExpenserRoot(activity: MainActivity, incoming: Intent?, clear: () -
     }
     MaterialTheme(colorScheme = if (isDark) dark else light) {
         val tabs = listOf("Home") + supportedTabs.subList(1, 4).filter(ledger.tabSlots()::contains) + "Profile"
-        val rootPage = page in supportedTabs
+        val transactionOverlay = page == "Edit transaction" && editor != null
+        val displayPage = if (transactionOverlay) history.lastOrNull()?.takeIf { it in supportedTabs }
+            ?: "Transactions" else page
+        val rootPage = displayPage in supportedTabs
         Scaffold(
             topBar = {
                 if (!rootPage && page !in listOf("Sign in", "Create account")) {
@@ -225,8 +228,7 @@ internal fun ExpenserRoot(activity: MainActivity, incoming: Intent?, clear: () -
                         title = { Text(when (page) {
                             "Add transaction" -> "Add Transaction"
                             "Add workflow", "Edit workflow" -> "Add Workflow"
-                            else -> if (page == "Edit transaction" &&
-                                editor?.let { JSONObject(it).text("reviewStatus") } == "needs_category") "Add a category" else page
+                            else -> page
                         }, fontWeight = FontWeight.SemiBold) },
                         navigationIcon = {
                             if (!rootPage) IconButton(onClick = ::back) {
@@ -234,7 +236,7 @@ internal fun ExpenserRoot(activity: MainActivity, incoming: Intent?, clear: () -
                             }
                         },
                         actions = {
-                            if (editor != null && page in listOf("Edit transaction", "Edit workflow")) {
+                            if (editor != null && page == "Edit workflow") {
                                 IconButton(onClick = { confirmDelete = true }) {
                                     Icon(Icons.Outlined.Delete, "Delete " + page.substringAfter(' '),
                                         tint = MaterialTheme.colorScheme.error)
@@ -246,7 +248,7 @@ internal fun ExpenserRoot(activity: MainActivity, incoming: Intent?, clear: () -
                 }
             },
             bottomBar = {
-                if (rootPage) ExpoTabBar(tabs, page, ::selectTab)
+                if (rootPage) ExpoTabBar(tabs, displayPage, ::selectTab)
             },
             snackbarHost = { SnackbarHost(snack) }
         ) { inset ->
@@ -254,8 +256,8 @@ internal fun ExpenserRoot(activity: MainActivity, incoming: Intent?, clear: () -
                 val go: (String) -> Unit = { open(it) }
                 val original = remember(editor) { editor?.let { JSONObject(it) } }
                 val workflow = remember(draftWorkflow) { draftWorkflow?.let { JSONObject(it) } }
-                key(page) {
-                    when (page) {
+                key(displayPage) {
+                    when (displayPage) {
                         "Sign in", "Create account" -> AuthPage(page, ledger, go, {
                             ledger.setting("start", json("local" to true))
                             selectTab("Home")
@@ -284,11 +286,16 @@ internal fun ExpenserRoot(activity: MainActivity, incoming: Intent?, clear: () -
                         "Balances" -> BalancePage(ledger, revision)
                         "Your profile" -> AccountPage(ledger, revision)
                         "App updates" -> UpdatePage(activity, revision)
-                        "Add transaction", "Edit transaction", "Add workflow", "Edit workflow" ->
+                        "Add transaction", "Add workflow", "Edit workflow" ->
                             EntryPage(ledger, revision, page.contains("workflow"), original, workflow, ::back)
                     }
                 }
-                UpdatePrompt(activity, revision, page == "App updates", { open("App updates") })
+                if (transactionOverlay && original != null && !confirmDelete) {
+                    key(original.text("_id")) {
+                        TransactionEditor(ledger, revision, original, close = ::back, delete = { confirmDelete = true })
+                    }
+                }
+                if (!transactionOverlay) UpdatePrompt(activity, revision, page == "App updates", { open("App updates") })
                 if (confirmDelete && original != null) {
                     val table = if (page == "Edit workflow") "workflows" else "transactions"
                     val label = table.removeSuffix("s")

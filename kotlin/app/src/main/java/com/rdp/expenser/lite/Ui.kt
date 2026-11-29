@@ -139,9 +139,9 @@ internal fun ExpenserRoot(activity: MainActivity, incoming: Intent?, clear: () -
     val ledger = remember(owner) { Ledger(activity, owner) }
     var page by rememberSaveable { mutableStateOf("Start") }
     var history by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
-    var confirmDelete by rememberSaveable { mutableStateOf(false) }
     var reviewFilter by rememberSaveable { mutableStateOf(false) }
     var editor by rememberSaveable { mutableStateOf<String?>(null) }
+    var confirmDelete by rememberSaveable(page, editor) { mutableStateOf(false) }
     var draftWorkflow by rememberSaveable { mutableStateOf<String?>(null) }
     var theme by remember(revision, owner) { mutableStateOf(ledger.setting("theme").text("mode")) }
     val isDark = when (theme) { "Light" -> false; "Dark" -> true; else -> isSystemInDarkTheme() }
@@ -263,7 +263,7 @@ internal fun ExpenserRoot(activity: MainActivity, incoming: Intent?, clear: () -
             },
             snackbarHost = { SnackbarHost(snack) }
         ) { inset ->
-            val addActionSpace = if (page == "Home" || page == "Transactions") 68.dp else 0.dp
+            val addActionSpace = if (page == "Home" || page == "Transactions") 76.dp else 0.dp
             Box(Modifier.fillMaxSize().padding(inset).padding(bottom = addActionSpace).imePadding()) {
                 val go: (String) -> Unit = { open(it) }
                 val original = remember(editor) { editor?.let { JSONObject(it) } }

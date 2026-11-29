@@ -71,7 +71,7 @@ The final fixture build rejected an APK whose checksum differed from its manifes
 
 ## Release coverage
 
-The emulator installs were debug-signed fixture builds. The hosted native update manifest was absent during verification. The hosted Google sign-in flow, cloud SMS parser fallback and an in-place migration from a production-signed Expo Lite installation remain unverified.
+The emulator installs were debug-signed fixture builds. The hosted native update manifest was absent during verification. Cloud SMS parser fallback and an in-place migration from a production-signed Expo Lite installation remain unverified.
 
 ## November 30 Expo parity pass
 

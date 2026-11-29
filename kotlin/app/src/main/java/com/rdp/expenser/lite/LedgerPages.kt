@@ -27,14 +27,22 @@ internal fun JSONObject.net(): Double {
 
 internal fun Ledger.balance(method: String, rows: List<JSONObject>): Double {
     val account = profile.optJSONArray("balanceAccounts").objects().find { it.text("paymentMethod") == method }
-    val start = account?.text("openingAt").orEmpty()
-    val opening = account?.number("openingBalance") ?: 0.0
-    val value = opening + rows.filter { it.text("paymentMethod") == method && it.text("date") >= start }.sumOf { it.net() }
-    return if (setting("opening-$method").has("value")) {
-        val rebase = setting("opening-$method")
-        rebase.number("value") + rows.filter { it.text("paymentMethod") == method && it.text("date") > rebase.text("date") }
-            .sumOf { it.net() }
-    } else value
+    val localOpening = setting("opening-$method")
+    val override = localOpening.has("value") && (!cloud || data.edits(owner).any {
+        it.table == "profile" && it.body.optJSONObject("balances")?.has(method) == true
+    })
+    val opening = if (override) localOpening.number("value") else account?.number("openingBalance") ?: 0.0
+    val start = if (override) localOpening.text("date") else account?.text("openingAt").orEmpty()
+    val since = runCatching { java.time.Instant.parse(start) }.getOrNull()
+    val afterOpening = rows.filter { row ->
+        row.text("deletedAt").isBlank() && (since == null ||
+            runCatching { java.time.Instant.parse(row.text("date")) > since }.getOrDefault(false))
+    }
+    val posted = afterOpening.filter { it.text("paymentMethod") == method }
+        .sumOf { if (it.text("type") == "income") it.number("amount") else -it.number("amount") }
+    val receivables = if (method == "splitwise") afterOpening.filter { it.text("type") == "expense" }
+        .sumOf { it.number("splitAmount") } else 0.0
+    return opening + posted + receivables
 }
 
 @Composable

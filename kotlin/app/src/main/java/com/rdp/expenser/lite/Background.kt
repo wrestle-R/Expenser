@@ -176,7 +176,7 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
     }
 
     private fun push(owner: String, edit: Edit) {
-        val alias = data.get(owner, "ids", "${edit.table}/${edit.id}")?.text("remote") ?: edit.id
+        val alias = data.remoteId(owner, edit.table, edit.id)
         val path = when {
             edit.table == "profile" -> "user/profile"
             edit.table == "events" -> "workflows/events"
@@ -184,7 +184,15 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
             edit.verb == "POST" -> edit.table
             else -> "${edit.table}?id=${Uri.encode(alias)}"
         }
-        val body = if (edit.verb == "DELETE") null else edit.body
+        val body = if (edit.verb == "DELETE") null else edit.body.copy()
+        val linkedId = body?.text("exchangeExpenseId").orEmpty()
+        if (linkedId.isNotEmpty()) {
+            val remoteId = data.remoteId(owner, "transactions", linkedId)
+            if (remoteId == linkedId && data.edits(owner).any { it.table == "transactions" && it.id == linkedId && it.verb == "POST" }) {
+                throw java.io.IOException("The linked expense is still queued")
+            }
+            body?.put("exchangeExpenseId", remoteId)
+        }
         val response = try {
             remote.api(owner, path, edit.verb, body)
         } catch (e: HttpFailure) {
@@ -252,13 +260,17 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
                 .putExtra("transaction", id).putExtra("owner", owner)
             val action = PendingIntent.getActivity(app, id.hashCode(), intent,
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+            if (data.get(owner, "transactions", id)?.text("reviewStatus") != "needs_category") {
+                data.markNotified(owner, id)
+                continue
+            }
             val notification = NotificationCompat.Builder(app, "imports")
                 .setSmallIcon(android.R.drawable.stat_notify_sync_noanim)
                 .setContentTitle("Expense added").setContentText("Add a category to finish reviewing it.")
-                .setVisibility(NotificationCompat.VISIBILITY_PRIVATE).setAutoCancel(true)
+                .setVisibility(NotificationCompat.VISIBILITY_PRIVATE).setAutoCancel(true).setOnlyAlertOnce(true)
                 .setContentIntent(action).addAction(0, "Add a category", action).build()
             manager.notify(id, 10, notification)
-            data.remove(owner, "notifications", id)
+            data.markNotified(owner, id)
         }
     }
 

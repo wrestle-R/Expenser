@@ -173,10 +173,9 @@ internal fun ExpenserRoot(activity: MainActivity, incoming: Intent?, clear: () -
     }
     LaunchedEffect(incoming) {
         val intent = incoming ?: return@LaunchedEffect
-        clear()
         if (intent.data?.host == "sign-in") {
             val signedIn = runCatching { withContext(Dispatchers.IO) { app.remote.finishGoogle(intent.data!!) } }.getOrDefault(false)
-            if (!signedIn) message = "Google sign-in could not be completed."
+            if (!signedIn) message = "Google sign-in could not be completed." else page = "Home"
         }
         if (intent.getStringExtra("owner") == owner) {
             intent.getStringExtra("transaction")?.let { id ->
@@ -184,6 +183,7 @@ internal fun ExpenserRoot(activity: MainActivity, incoming: Intent?, clear: () -
             }
         }
         intent.getStringExtra("route")?.takeIf { it in listOf("Transactions", "Add transaction") }?.let { open(it) }
+        clear()
     }
 
     BackHandler(page !in supportedTabs && page != "Start") { back() }
@@ -238,7 +238,7 @@ internal fun ExpenserRoot(activity: MainActivity, incoming: Intent?, clear: () -
                         "Start", "Sign in", "Create account" -> AuthPage(page, ledger, go, {
                             ledger.setting("start", json("local" to true))
                             page = "Home"
-                        }, { message = it })
+                        }, { message = it }, { page = "Home" })
                         "Home" -> HomePage(ledger, revision, go, { open("Edit transaction", it) },
                             { open("Add transaction", workflow = it) })
                         "Transactions" -> TransactionPage(ledger, revision, go, { open("Edit transaction", it) })
@@ -324,7 +324,7 @@ internal fun Field(label: String, value: String, changed: (String) -> Unit) {
 }
 
 @Composable
-private fun AuthPage(page: String, ledger: Ledger, go: (String) -> Unit, local: () -> Unit, feedback: (String) -> Unit) {
+private fun AuthPage(page: String, ledger: Ledger, go: (String) -> Unit, local: () -> Unit, feedback: (String) -> Unit, signedIn: () -> Unit) {
     val scope = rememberCoroutineScope()
     var email by rememberSaveable { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
@@ -365,10 +365,10 @@ private fun AuthPage(page: String, ledger: Ledger, go: (String) -> Unit, local: 
                     error = ""
                     scope.launch {
                         try {
-                            val signedIn = withContext(Dispatchers.IO) {
+                            val authenticated = withContext(Dispatchers.IO) {
                                 ledger.app.remote.password(email.trim(), password, name.trim().takeIf { creating })
                             }
-                            if (!signedIn) {
+                            if (authenticated) signedIn() else {
                                 feedback("Check your email to confirm your account.")
                                 go("Sign in")
                             }

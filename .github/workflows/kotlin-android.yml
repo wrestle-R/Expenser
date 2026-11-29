@@ -29,3 +29,18 @@ jobs:
           name: expenser-kotlin-debug
           path: kotlin/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
+      - name: Assemble the paired emulator fixtures
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/feat/kotlin-')
+        working-directory: kotlin
+        run: |
+          mkdir -p "$RUNNER_TEMP/expenser-emulator"
+          EXPENSER_EMULATOR_FIXTURE=base ./gradlew --no-daemon --max-workers=2 assembleDebug
+          cp app/build/outputs/apk/debug/app-debug.apk "$RUNNER_TEMP/expenser-emulator/base.apk"
+          EXPENSER_EMULATOR_FIXTURE=upgrade ./gradlew --no-daemon --max-workers=2 assembleDebug
+          cp app/build/outputs/apk/debug/app-debug.apk "$RUNNER_TEMP/expenser-emulator/upgrade.apk"
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/feat/kotlin-')
+        with:
+          name: expenser-emulator-fixtures
+          path: ${{ runner.temp }}/expenser-emulator/
+          if-no-files-found: error

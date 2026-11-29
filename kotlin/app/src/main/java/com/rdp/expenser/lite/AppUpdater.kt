@@ -1,6 +1,5 @@
 package com.rdp.expenser.lite
 
-import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageInfo
@@ -18,6 +17,7 @@ import androidx.work.WorkerParameters
 import androidx.work.workDataOf
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.Request
 import org.json.JSONArray
@@ -31,6 +31,9 @@ internal const val UPDATE_OWNER = "app"
 internal const val UPDATE_BUCKET = "update"
 private const val APK_LIMIT = 200L * 1024L * 1024L
 private const val CHECK_INTERVAL = 6 * 60 * 60 * 1000L
+
+private fun trustedTransport(url: HttpUrl): Boolean = url.isHttps ||
+    BuildConfig.DEBUG && BuildConfig.EMULATOR_FIXTURE && url.host == "127.0.0.1"
 
 internal data class NativeRelease(
     val version: String,
@@ -54,7 +57,7 @@ internal data class NativeRelease(
             val size = row.getLong("size")
             require(version.matches(Regex("\\d+\\.\\d+\\.\\d+")) && code > 0)
             require(digest.matches(Regex("[a-f0-9]{64}")) && size in 1..APK_LIMIT)
-            require(url.isHttps && url.username.isEmpty() && url.password.isEmpty())
+            require(trustedTransport(url) && url.username.isEmpty() && url.password.isEmpty())
             require(url.host == BuildConfig.UPDATE_URL.toHttpUrl().host)
             return NativeRelease(version, code, digest, url.toString(), size,
                 row.optJSONArray("notes").strings().take(20).map { it.take(500) })
@@ -82,7 +85,7 @@ internal class AppUpdater(private val app: ExpenserApp) {
         val candidate = http.newCall(Request.Builder().url(BuildConfig.UPDATE_URL).build()).execute().use { res ->
             if (res.code == 404) null
             else {
-                if (!res.isSuccessful || !res.request.url.isHttps) throw IOException("Update check could not finish")
+                if (!res.isSuccessful || !trustedTransport(res.request.url)) throw IOException("Update check could not finish")
                 val source = res.body?.source() ?: throw IOException("Empty update manifest")
                 if (source.request(64 * 1024 + 1L)) throw IOException("Update manifest was too large")
                 NativeRelease.read(JSONObject(source.readUtf8()))
@@ -95,9 +98,22 @@ internal class AppUpdater(private val app: ExpenserApp) {
         return candidate?.takeIf { it.code > installedCode() } ?: before?.takeIf { it.code > installedCode() }
     }
 
+    fun work() = WorkManager.getInstance(app).getWorkInfosForUniqueWorkFlow(UPDATE_WORK)
+
+    fun remindLater(candidate: NativeRelease) {
+        data.put(UPDATE_OWNER, UPDATE_BUCKET, "later", json("code" to candidate.code, "at" to System.currentTimeMillis()))
+    }
+
+    fun shouldPrompt(candidate: NativeRelease): Boolean {
+        val later = data.get(UPDATE_OWNER, UPDATE_BUCKET, "later")
+        return visible(candidate) && (later?.optInt("code") != candidate.code ||
+            System.currentTimeMillis() - later.optLong("at") !in 0 until CHECK_INTERVAL)
+    }
+
     fun start(candidate: NativeRelease) {
         val request = OneTimeWorkRequestBuilder<UpdateDownloadWorker>()
             .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
+            .addTag("build.${candidate.code}")
             .setInputData(workDataOf("release" to candidate.toJson().apply { remove("notes") }.toString()))
             .build()
         WorkManager.getInstance(app).enqueueUniqueWork(UPDATE_WORK, ExistingWorkPolicy.KEEP, request)
@@ -153,7 +169,7 @@ internal class AppUpdater(private val app: ExpenserApp) {
         val partial = File(files, "expenser-${candidate.code}.partial.apk")
         try {
             http.newCall(Request.Builder().url(candidate.url).build()).execute().use { response ->
-                if (!response.isSuccessful || !response.request.url.isHttps) throw IOException("Download unavailable")
+                if (!response.isSuccessful || !trustedTransport(response.request.url)) throw IOException("Download unavailable")
                 val body = response.body ?: throw IOException("Empty download")
                 body.byteStream().use { input ->
                     partial.outputStream().buffered().use { output ->

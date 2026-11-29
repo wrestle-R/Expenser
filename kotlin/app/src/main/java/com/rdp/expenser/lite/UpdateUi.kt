@@ -9,6 +9,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.work.WorkInfo
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -18,7 +19,7 @@ import kotlinx.coroutines.withContext
 internal fun UpdatePrompt(activity: MainActivity, revision: Long, onPage: Boolean, see: () -> Unit) {
     val updater = activity.expenser.updater
     var notified by remember { mutableStateOf(0) }
-    val candidate = remember(revision) { updater.release()?.takeIf(updater::visible) }
+    val candidate = remember(revision) { updater.release()?.takeIf(updater::shouldPrompt) }
     val notes = remember(revision) { updater.notes() }
     LaunchedEffect(Unit) {
         delay(2000)
@@ -36,7 +37,10 @@ internal fun UpdatePrompt(activity: MainActivity, revision: Long, onPage: Boolea
             },
             confirmButton = { TextButton(onClick = { updater.markNotesRead(notes) }) { Text("Done") } })
     } else if (candidate != null && !onPage && candidate.code != notified) {
-        val close = { notified = candidate.code }
+        val close = {
+            notified = candidate.code
+            updater.remindLater(candidate)
+        }
         AlertDialog(onDismissRequest = close,
             icon = { Icon(Icons.Outlined.SystemUpdate, null) },
             title = { Text("Update available") },
@@ -52,6 +56,8 @@ internal fun UpdatePage(activity: MainActivity, revision: Long) {
     val scope = rememberCoroutineScope()
     val release = remember(revision) { updater.release()?.takeIf { it.code > updater.installedCode() } }
     val status = remember(revision) { updater.status()?.takeIf { it.optInt("code") == release?.code } }
+    val jobs by remember(updater) { updater.work() }.collectAsState(initial = emptyList())
+    val activeJob = release?.let { candidate -> jobs.find { !it.state.isFinished && "build.${candidate.code}" in it.tags } }
     var checking by remember { mutableStateOf(false) }
     var result by remember { mutableStateOf("") }
     var permission by remember { mutableStateOf(false) }
@@ -76,16 +82,25 @@ internal fun UpdatePage(activity: MainActivity, revision: Long) {
             if (result.isNotBlank()) Muted(result)
         }
         if (release != null) Panel {
-            val state = status?.text("state")
+            val state = when {
+                activeJob?.state == WorkInfo.State.ENQUEUED || activeJob?.state == WorkInfo.State.BLOCKED -> "queued"
+                activeJob?.state == WorkInfo.State.RUNNING -> "downloading"
+                status?.text("state") == "downloading" -> "retry"
+                else -> status?.text("state")
+            }
             val progress = status?.optInt("progress") ?: 0
             Heading(when (state) {
+                "queued" -> "Download queued"
                 "downloading" -> "Downloading update"
                 "ready" -> "Ready to install"
                 "retry" -> "Download interrupted"
                 else -> "Update available"
             })
             Muted("Expenser ${release.version} · ${"%.1f".format(release.bytes / 1048576.0)} MB")
-            if (state == "downloading") {
+            if (state == "queued") {
+                Muted("Download will start when a connection is available.")
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            } else if (state == "downloading") {
                 Muted("$progress% downloaded. You can keep using Expenser.")
                 LinearProgressIndicator(progress = { progress / 100f }, modifier = Modifier.fillMaxWidth())
             } else if (state == "ready") {
@@ -113,7 +128,7 @@ internal fun UpdatePage(activity: MainActivity, revision: Long) {
                 if (state == "retry") Muted(status?.text("message").orEmpty().ifBlank { "Download the update again when connected." })
                 Action(if (state == "retry") "Retry download" else "Download update") {
                     updater.start(release)
-                    result = "Download queued. It will start when connected."
+                    result = ""
                 }
                 if (updater.visible(release)) TextButton(onClick = {
                     updater.skip(release)

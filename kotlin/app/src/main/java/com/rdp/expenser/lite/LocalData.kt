@@ -19,7 +19,6 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
 internal const val DEVICE_OWNER = "device"
-internal const val PENDING_CATEGORY = "Uncategorized"
 internal const val PROFILE_ID = "profile"
 internal fun json(vararg entries: Pair<String, Any?>) = JSONObject().apply {
     for ((key, value) in entries) put(key, value ?: JSONObject.NULL)
@@ -124,13 +123,26 @@ internal class LocalData(context: Context) : SQLiteOpenHelper(context, "expenser
             if (review != null) write(db, owner, "reviews", id, review.put("_id", id))
             if (transaction != null) {
                 val transactionId = transaction.getString("_id")
-                write(db, owner, "transactions", transactionId, transaction)
-                if (notify && transaction.text("reviewStatus") == "needs_category") {
+                val current = get(owner, "transactions", transactionId)
+                if (edits(owner).none { it.table == "transactions" && it.id == transactionId }) {
+                    write(db, owner, "transactions", transactionId, transaction)
+                }
+                if (notify && transaction.text("reviewStatus") == "needs_category" &&
+                    current?.text("reviewStatus") != "active" &&
+                    get(owner, "notified", transactionId) == null) {
                     write(db, owner, "notifications", transactionId, transaction)
                 }
             }
             write(db, owner, "sms", id, json("_id" to id, "done" to true))
         }
+
+    fun markNotified(owner: String, id: String) = transaction { db ->
+        erase(db, owner, "notifications", id)
+        write(db, owner, "notified", id, JSONObject())
+    }
+
+    fun remoteId(owner: String, bucket: String, id: String): String =
+        get(owner, "ids", "$bucket/$id")?.text("remote") ?: id
 
     fun edit(owner: String, bucket: String, id: String, verb: String, body: JSONObject, optimistic: JSONObject?) =
         transaction { db ->
@@ -162,25 +174,36 @@ internal class LocalData(context: Context) : SQLiteOpenHelper(context, "expenser
 
     fun acknowledge(owner: String, edit: Edit, row: JSONObject?) = transaction { db ->
         val remoteId = row?.text("_id").orEmpty()
-        if (remoteId.isNotEmpty() && remoteId != edit.id) {
-            write(db, owner, "ids", "${edit.table}/${edit.id}", json("remote" to remoteId))
+        if (remoteId.isNotEmpty() && remoteId != edit.id && edit.table in listOf("transactions", "workflows", "categories")) {
+            write(db, owner, "ids", "${edit.table}/${edit.id}", json(
+                "bucket" to edit.table, "local" to edit.id, "remote" to remoteId))
         }
         db.delete("edits", "seq=? AND owner=?", arrayOf(edit.seq.toString(), owner))
         if (row != null && edits(owner).none { it.table == edit.table && it.id == edit.id }) {
-            write(db, owner, edit.table, edit.id, row.copy().put("_id", edit.id))
+            val value = row.copy().put("_id", edit.id)
+            if (edit.table == "transactions" && edit.body.text("exchangeExpenseId").isNotEmpty()) {
+                value.put("exchangeExpenseId", edit.body.text("exchangeExpenseId"))
+            }
+            write(db, owner, edit.table, edit.id, value)
         }
     }
 
     fun replace(owner: String, bucket: String, rows: List<JSONObject>) = transaction { db ->
-        val pending = edits(owner).filter { it.table == bucket }
-        val localIds = pending.map { it.id }.toSet()
-        val blocked = localIds + localIds.mapNotNull { get(owner, "ids", "$bucket/$it")?.text("remote") }
-        list(owner, bucket).filter { it.text("_id") !in blocked }.forEach {
+        val localIds = edits(owner).filter { it.table == bucket }.map { it.id }.toSet()
+        val ids = list(owner, "ids").filter { it.text("bucket") == bucket }
+            .associate { it.text("remote") to it.text("local") }
+        list(owner, bucket).filter { it.text("_id") !in localIds }.forEach {
             erase(db, owner, bucket, it.text("_id"))
         }
         for (row in rows) {
-            val id = row.text("_id")
-            if (id.isNotEmpty() && id !in blocked) write(db, owner, bucket, id, row)
+            val remoteId = row.text("_id")
+            val id = ids[remoteId] ?: remoteId
+            if (id.isEmpty() || id in localIds) continue
+            val value = row.copy().put("_id", id)
+            if (bucket == "transactions") {
+                ids[value.text("exchangeExpenseId")]?.let { value.put("exchangeExpenseId", it) }
+            }
+            write(db, owner, bucket, id, value)
         }
     }
 

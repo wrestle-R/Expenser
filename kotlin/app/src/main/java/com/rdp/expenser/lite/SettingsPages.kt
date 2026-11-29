@@ -266,8 +266,8 @@ internal fun BalancePage(ledger: Ledger, revision: Long) {
             Field("Balance", value) { value = it }
             Action("Save balance", effective != null && effective.isFinite() && kotlin.math.abs(effective) <= 100_000_000) {
                 if (effective != null) {
+                    ledger.setting("opening-$method", json("date" to nowIso(), "value" to effective))
                     if (ledger.cloud) ledger.profile(json("balances" to json(method to effective)))
-                    else ledger.setting("opening-$method", json("date" to nowIso(), "value" to effective))
                     value = ""
                 }
             }

@@ -589,6 +589,56 @@ internal fun CategoryPage(ledger: Ledger, revision: Long) {
 }
 
 @Composable
+internal fun BalancePrompt(ledger: Ledger, revision: Long, visible: Boolean) {
+    val online = onlineStatus()
+    val colors = expoColors
+    val hidden = remember(ledger, revision) { ledger.setting("privacy").optBoolean("hidden") }
+    val queued = remember(ledger, revision) { ledger.data.list(ledger.owner, "sms").any { !it.optBoolean("done") } }
+    val alerts = remember(ledger, revision) {
+        ledger.data.list(ledger.owner, "alerts").filter { it.text("status") == "pending" }
+            .sortedByDescending { it.text("createdAt") }
+    }
+    var active by rememberSaveable(ledger.owner) { mutableStateOf<String?>(null) }
+    val latest = alerts.firstOrNull()
+    LaunchedEffect(ledger, latest?.text("_id"), visible, online, hidden, queued) {
+        val id = latest?.text("_id") ?: return@LaunchedEffect
+        if (active == null && visible && online && !hidden && !queued &&
+            ledger.setting("balance-prompt").text("last") != id) {
+            active = id
+            ledger.setting("balance-prompt", json("last" to id))
+        }
+    }
+    val alert = alerts.firstOrNull { it.text("_id") == active } ?: return
+    if (!visible || hidden) return
+    fun resolve(action: String, result: String) {
+        ledger.action("alerts", alert.copy().put("status", result), json("id" to active, "action" to action))
+        active = null
+    }
+    ExpoDialog("Check your bank balance",
+        "Your latest bank SMS shows a different balance. Choose which balance Expenser should use.",
+        { active = null }, maxWidth = 400, showClose = false, titleSize = 21) {
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.fillMaxWidth().background(colors.secondary, RoundedCornerShape(12.dp)).padding(horizontal = 14.dp)) {
+                listOf("Latest bank SMS" to "bankBalance", "Expenser" to "expectedBalance").forEachIndexed { index, (label, key) ->
+                    if (index > 0) HorizontalDivider(color = colors.border)
+                    Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        ExpoText(label, color = colors.muted, modifier = Modifier.weight(1f))
+                        ExpoText(money(alert.number(key)), 17, weight = FontWeight.Bold)
+                    }
+                }
+            }
+            Spacer(Modifier.height(1.dp))
+            ExpoButton("Use bank balance", { resolve("apply", "applied") }, Modifier.fillMaxWidth(), size = 15, vertical = 13)
+            ExpoButton("Keep Expenser balance", { resolve("keep", "kept") }, Modifier.fillMaxWidth(), size = 15, vertical = 13,
+                tint = colors.secondary, foreground = colors.text)
+            ExpoButton("Later", { active = null }, Modifier.fillMaxWidth(), size = 15, vertical = 12,
+                tint = colors.card, foreground = colors.muted)
+        }
+    }
+}
+
+@Composable
 internal fun BalancePage(ledger: Ledger, revision: Long) {
     val rows = remember(ledger, revision) { ledger.transactions }
     val alerts = remember(ledger, revision) { ledger.data.list(ledger.owner, "alerts").filter { it.text("status") == "pending" } }

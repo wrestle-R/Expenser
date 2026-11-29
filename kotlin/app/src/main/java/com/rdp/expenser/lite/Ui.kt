@@ -294,6 +294,7 @@ internal fun ExpenserRoot(activity: MainActivity, incoming: Intent?, clear: () -
                         TransactionEditor(ledger, revision, original, close = ::back, delete = { confirmDelete = true })
                     }
                 }
+                if (ledger.cloud) BalancePrompt(ledger, revision, visible = rootPage && !transactionOverlay)
                 if (!transactionOverlay) UpdatePrompt(activity, revision, page == "App updates", { open("App updates") })
                 if (confirmDelete && original != null) {
                     val table = if (page == "Edit workflow") "workflows" else "transactions"

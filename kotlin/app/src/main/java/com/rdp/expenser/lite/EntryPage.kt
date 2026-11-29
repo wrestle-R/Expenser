@@ -365,7 +365,8 @@ internal fun TransactionEditor(ledger: Ledger, revision: Long, original: JSONObj
 }
 
 @Composable
-internal fun ExpoDialog(title: String, subtitle: String, close: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+internal fun ExpoDialog(title: String, subtitle: String, close: () -> Unit, maxWidth: Int = 520,
+    showClose: Boolean = true, titleSize: Int = 18, content: @Composable ColumnScope.() -> Unit) {
     val colors = expoColors
     val isDark = colors.background.luminance() < .5f
     Dialog(onDismissRequest = close,
@@ -378,13 +379,13 @@ internal fun ExpoDialog(title: String, subtitle: String, close: () -> Unit, cont
                 .clickable(role = Role.Button, onClick = close).semantics { contentDescription = "Close modal" })
             Box(Modifier.fillMaxSize().safeDrawingPadding().imePadding().padding(horizontal = gutter, vertical = 12.dp),
                 contentAlignment = Alignment.Center) {
-                ExpoCard(Modifier.widthIn(max = 520.dp), radius = 20, padding = PaddingValues(20.dp)) {
+                ExpoCard(Modifier.widthIn(max = maxWidth.dp), radius = 20, padding = PaddingValues(20.dp)) {
                     Row(Modifier.fillMaxWidth().padding(bottom = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            ExpoText(title, 18, weight = FontWeight.Bold)
-                            ExpoText(subtitle, 12, colors.muted)
+                            ExpoText(title, titleSize, weight = FontWeight.Bold)
+                            if (subtitle.isNotBlank()) ExpoText(subtitle, 13, colors.muted)
                         }
-                        ExpoIconButton("close", "Close", close, 24, colors.muted)
+                        if (showClose) ExpoIconButton("close", "Close", close, 24, colors.muted)
                     }
                     content()
                 }

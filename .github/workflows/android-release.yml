@@ -34,6 +34,12 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
       - run: ./gradlew --no-daemon testReleaseUnitTest lintRelease assembleRelease
         working-directory: kotlin
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'workflow_dispatch'
+        with:
+          name: expenser-for-local-signing
+          path: kotlin/app/build/outputs/apk/release/app-release-unsigned.apk
+          if-no-files-found: error
       - name: Sign and verify the native APK
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
@@ -53,11 +59,17 @@ jobs:
             --ks-pass env:ANDROID_KEYSTORE_PASSWORD --key-pass env:ANDROID_KEY_PASSWORD \
             --v4-signing-enabled false --out "$apk" kotlin/app/build/outputs/apk/release/app-release-unsigned.apk
           signer=$("$tools/apksigner" verify --print-certs "$apk" | awk '/^Signer #1 certificate SHA-256 digest:/ {print $NF}')
-          test "$signer" = c17989c7c712754628b68736f56b66cb0a4e3f4a5849daa448817c0fd1716176
+          if [[ "$signer" != c17989c7c712754628b68736f56b66cb0a4e3f4a5849daa448817c0fd1716176 ]]; then
+            echo "::error::The configured signing certificate differs from the published Android APK."
+            exit 1
+          fi
           version=$(jq -er .version kotlin/android-config.json)
           code=$(jq -er .versionCode kotlin/android-config.json)
           badging=$("$tools/aapt" dump badging "$apk")
-          [[ "$badging" == "package: name='com.rdp.expenser' versionCode='$code' versionName='$version'"* ]]
+          if [[ "$badging" != "package: name='com.rdp.expenser' versionCode='$code' versionName='$version'"* ]]; then
+            echo "::error::The signed APK package or version differs from android-config.json."
+            exit 1
+          fi
           jq --arg sha "$GITHUB_SHA" --arg digest "$(sha256sum "$apk" | cut -d ' ' -f 1)" \
             --arg url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME/expenser-android.apk" \
             --argjson bytes "$(stat -c %s "$apk")" \

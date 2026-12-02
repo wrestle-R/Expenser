@@ -1,15 +1,7 @@
-# SMS parsing references
+# SMS import
 
-The shared parser runs on the phone and server. It extracts completed INR bank movements independently of a bank-specific template, with cloud parsing and a review inbox for unresolved messages. It does not assume a fixed year or require numeric-only references.
+Kotlin captures candidates after sign-in and permission. WorkManager sends queued messages over HTTPS to the authenticated Expenser parser. The server applies deterministic rules. Completed INR transactions are saved automatically, excluded messages are ignored, and unresolved alerts go to review. The parser sends no SMS to an external model.
 
-References inspected on 2026-11-26:
+Tests cover debit and credit, Indian currency grouping, dates in IST, sender formats, refunds, negations, payment requests and conflicting movements. Anonymized fixtures are in `next/lib/fixtures/bank-sms.json`.
 
-- https://github.com/Hike-12/budget-mobile: Android SMS broadcast capture and recent-inbox recovery alongside notification capture.
-- https://github.com/rahatsayyed/BankSMSParser: bank-specific tests, including SBI debit/credit wording. Its full bank library was not vendored.
-- https://github.com/DeepakSilaych/umber: generic amount extraction and rejection of negated/future transactions. Its implementation was not copied.
-
-Regression checks include compact Dr/Cr, ordinary completed movements, prefixed and suffixed INR amounts, SBI verb-anchored amounts, dates with different years, named references, and negated or future movements. Existing anonymized multi-bank fixtures remain in `expo/lib/fixtures/bank-sms.json`.
-
-Android import can be paused with the app switch, home-screen widget or Quick Settings tile. The setting is shared and persists across restarts. Inbox scanning requires SMS permission. Captured work is persisted before processing and is retried by WorkManager. Android can delay scheduled work, and force-stopping an app prevents background delivery until it is opened again.
-
-Cloud HTTP 5xx responses now produce a saved review item instead of an endless retry loop. Authentication and connection failures retain the retry path. The cloud service's underlying production error remains a separate operational investigation.
+The app encrypts local record and pending edit payloads with Android Keystore AES-GCM. Server financial-field encryption uses AES-256-GCM with a server-held key. Authentication and ownership metadata support sign-in and access control. The server can process decrypted records and receives SMS text during parsing.

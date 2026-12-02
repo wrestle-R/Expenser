@@ -6,9 +6,7 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose") version "2.1.20"
 }
 
-val expoBuilds = JsonSlurper().parse(rootProject.file("../expo/eas.json")) as Map<*, *>
-val expoPreview = (expoBuilds["build"] as Map<*, *>)["preview"] as Map<*, *>
-val publicSettings = expoPreview["env"] as Map<*, *>
+val publicSettings = JsonSlurper().parse(rootProject.file("android-config.json")) as Map<*, *>
 fun publicSetting(key: String, fallback: String = "") =
     (providers.environmentVariable(key).orNull ?: publicSettings[key]?.toString() ?: fallback)
         .replace("\\", "\\\\").replace("\"", "\\\"")
@@ -17,20 +15,21 @@ val emulatorFixture = providers.environmentVariable("EXPENSER_EMULATOR_FIXTURE")
 val fixtureRoot = "http://127.0.0.1:8875"
 
 android {
-    namespace = "com.rdp.expenser.lite"
+    namespace = "com.rdp.expenser"
     compileSdk = 36
     defaultConfig {
-        applicationId = "com.rdp.expenser.lite"
+        applicationId = "com.rdp.expenser"
         minSdk = 28
         targetSdk = 36
-        versionCode = if (emulatorFixture == "upgrade") 101 else 100
-        versionName = if (emulatorFixture == "upgrade") "2.0.1" else "2.0.0"
+        versionCode = if (emulatorFixture == "upgrade") 101 else if (emulatorFixture == "base") 100 else (publicSettings["versionCode"] as Number).toInt()
+        versionName = if (emulatorFixture == "upgrade") "2.0.1" else if (emulatorFixture == "base") "2.0.0" else publicSettings["version"] as String
         buildConfigField("boolean", "EMULATOR_FIXTURE", (emulatorFixture != null).toString())
-        buildConfigField("String", "API_URL", "\"${if (emulatorFixture != null) fixtureRoot else publicSetting("EXPO_PUBLIC_API_URL", "https://expenser-rdp.vercel.app")}\"")
-        buildConfigField("String", "SUPABASE_URL", "\"${if (emulatorFixture != null) fixtureRoot else publicSetting("EXPO_PUBLIC_SUPABASE_URL")}\"")
-        buildConfigField("String", "SUPABASE_KEY", "\"${if (emulatorFixture != null) "emulator-fixture" else publicSetting("EXPO_PUBLIC_SUPABASE_ANON_KEY", publicSettings["EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY"]?.toString().orEmpty())}\"")
-        buildConfigField("String", "UPDATE_URL", "\"${if (emulatorFixture != null) "$fixtureRoot/update.json" else publicSetting("EXPENSER_NATIVE_UPDATE_URL", "https://github.com/wrestle-R/Expenser/releases/latest/download/expenser-kotlin-android.json")}\"")
+        buildConfigField("String", "API_URL", "\"${if (emulatorFixture != null) fixtureRoot else publicSetting("API_URL", "https://expenser-rdp.vercel.app")}\"")
+        buildConfigField("String", "SUPABASE_URL", "\"${if (emulatorFixture != null) fixtureRoot else publicSetting("SUPABASE_URL")}\"")
+        buildConfigField("String", "SUPABASE_KEY", "\"${if (emulatorFixture != null) "emulator-fixture" else publicSetting("SUPABASE_ANON_KEY", publicSettings["SUPABASE_PUBLISHABLE_KEY"]?.toString().orEmpty())}\"")
+        buildConfigField("String", "UPDATE_URL", "\"${if (emulatorFixture != null) "$fixtureRoot/update.json" else publicSetting("EXPENSER_NATIVE_UPDATE_URL", "https://github.com/wrestle-R/Expenser/releases/latest/download/expenser-android.json")}\"")
     }
+    buildTypes.named("debug") { applicationIdSuffix = ".debug" }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -44,9 +43,6 @@ android {
         manifest.srcFile("src/emulatorFixture/AndroidManifest.xml")
         res.srcDir("src/emulatorFixture/res")
     }
-    sourceSets.named("main") {
-        java.srcDir(layout.buildDirectory.dir("generated/sms-policy"))
-    }
 }
 
 androidComponents {
@@ -54,12 +50,6 @@ androidComponents {
         if (emulatorFixture != null) it.enable = false
     }
 }
-
-val copySmsPolicy by tasks.registering(Copy::class) {
-    from(rootProject.file("../expo/modules/expenser-bank-notifications/android/src/main/java/expo/modules/expenserbanknotifications/FinancialSmsCandidateDetector.kt"))
-    into(layout.buildDirectory.dir("generated/sms-policy"))
-}
-tasks.named("preBuild") { dependsOn(copySmsPolicy) }
 
 dependencies {
     implementation(platform("androidx.compose:compose-bom:2025.05.01"))

@@ -1,4 +1,5 @@
-import { Wallet } from "lucide-react";
+import { LogoIcon } from "@/components/logo";
+
 
 export default function DashboardLoading() {
   return (
@@ -6,7 +7,7 @@ export default function DashboardLoading() {
       <div className="flex flex-col items-center gap-4">
         <div className="relative">
           <div className="flex aspect-square size-12 items-center justify-center rounded-xl bg-primary text-primary-foreground animate-pulse">
-            <Wallet className="size-6" />
+            <LogoIcon className="size-6" />
           </div>
           <div className="absolute inset-0 rounded-xl bg-primary opacity-20 animate-ping" />
         </div>

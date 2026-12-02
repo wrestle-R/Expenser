@@ -1,5 +1,6 @@
 "use client";
 
+import { LogoIcon } from "@/components/logo";
 import {
   Sidebar,
   SidebarContent,
@@ -12,7 +13,7 @@ import {
   SidebarMenuItem,
   useSidebar,
 } from "@/components/ui/sidebar";
-import { LayoutDashboard, ArrowRightLeft, CalendarDays, ChartPie, LogOut, Moon, Sun, UserRound, Wallet, Workflow } from "lucide-react";
+import { LayoutDashboard, ArrowRightLeft, CalendarDays, ChartPie, LogOut, Moon, Sun, UserRound, Workflow } from "lucide-react";
 import { useTheme } from "@/context/ThemeContext";
 import { useRouter, usePathname } from "next/navigation";
 import { useEffect } from "react";
@@ -83,7 +84,7 @@ export function AppSidebar() {
       <SidebarHeader className="px-4 py-4">
         <div className="flex items-center gap-3 transition-all duration-300 group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:px-0">
           <div className="flex aspect-square size-9 items-center justify-center rounded-xl bg-primary text-primary-foreground shadow-lg shadow-primary/20 flex-shrink-0">
-            <Wallet className="size-5" />
+            <LogoIcon className="size-5" />
           </div>
           <span className="font-bold text-xl tracking-tight group-data-[collapsible=icon]:hidden">
             Expenser

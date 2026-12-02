@@ -6,7 +6,10 @@
     <uses-permission android:name="android.permission.READ_SMS"/>
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
-    <application android:name=".ExpenserApp" android:label="Expenser" android:icon="@drawable/expenser"
+    <queries>
+        <intent><action android:name="android.provider.Telephony.SMS_DELIVER"/></intent>
+    </queries>
+    <application android:name=".ExpenserApp" android:label="Expenser" android:icon="@mipmap/ic_launcher"
         android:theme="@style/Theme.Expenser" android:allowBackup="false">
         <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTask" android:windowSoftInputMode="adjustResize">
             <intent-filter>

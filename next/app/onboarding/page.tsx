@@ -1,5 +1,6 @@
 "use client";
 
+import { LogoIcon } from "@/components/logo";
 import React, { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { useUserContext } from "@/context/UserContext";
@@ -9,7 +10,6 @@ import { Label } from "@/components/ui/label";
 import { Card } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
-  Wallet,
   CreditCard,
   PiggyBank,
   ArrowRightLeft,
@@ -121,7 +121,7 @@ export default function OnboardingPage() {
             <span className="text-sm text-muted-foreground">
               Step {step} of 3
             </span>
-            <Wallet className="size-5 text-primary" />
+            <LogoIcon className="size-5 text-primary" />
           </div>
           <div className="h-2 rounded-full bg-muted overflow-hidden">
             <div

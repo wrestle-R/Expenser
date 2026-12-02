@@ -1,9 +1,9 @@
 name: Expenser native Android
 on:
   push:
-    paths: ['kotlin/**', 'expo/eas.json', 'expo/modules/expenser-bank-notifications/android/**', '.github/workflows/kotlin-android.yml']
+    paths: ['kotlin/**', 'next/**', '.github/workflows/kotlin-android.yml']
   pull_request:
-    paths: ['kotlin/**', 'expo/eas.json', 'expo/modules/expenser-bank-notifications/android/**', '.github/workflows/kotlin-android.yml']
+    paths: ['kotlin/**', 'next/**', '.github/workflows/kotlin-android.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -29,20 +29,20 @@ jobs:
           name: expenser-kotlin-debug
           path: kotlin/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
-      - name: Assemble the paired emulator fixtures
-        if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/feat/kotlin-')
-        working-directory: kotlin
-        run: |
-          mkdir -p "$RUNNER_TEMP/expenser-emulator"
-          EXPENSER_EMULATOR_FIXTURE=base ./gradlew --no-daemon --max-workers=2 assembleDebug
-          cp app/build/outputs/apk/debug/app-debug.apk "$RUNNER_TEMP/expenser-emulator/base.apk"
-          EXPENSER_EMULATOR_FIXTURE=upgrade ./gradlew --no-daemon --max-workers=2 assembleDebug
-          cp app/build/outputs/apk/debug/app-debug.apk "$RUNNER_TEMP/expenser-emulator/upgrade.apk"
-      - uses: actions/upload-artifact@v4
-        if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/feat/kotlin-')
-        with:
-          name: expenser-emulator-fixtures
-          path: ${{ runner.temp }}/expenser-emulator/
-          if-no-files-found: error
       - run: ./gradlew --no-daemon --max-workers=2 lintDebug
         working-directory: kotlin
+  web:
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: next
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: next/package-lock.json
+      - run: npm ci
+      - run: node --test lib/*.test.mjs
+      - run: npx tsc --noEmit

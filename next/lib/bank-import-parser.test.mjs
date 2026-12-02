@@ -301,3 +301,41 @@ test("returns null for unrelated or malformed notification text", () => {
   assert.equal(parseUnionBankNotification("Union Bank debited something"), null);
   assert.equal(parseBankNotification("Your OTP is 123456"), null);
 });
+
+test("amounts followed by punctuation are imported and uncompleted refunds are excluded", () => {
+  const context = { capturedAt: "2026-11-26T08:00:00Z" };
+  assert.equal(parseBankNotification("A/c XX1234 debited INR 1,200.50, ref 1234567890", context)?.parsed?.amount, 1200.50);
+  for (const message of ["Your payment of INR 500 was not refunded", "INR 500 has not been reversed to your account"]) {
+    assert.equal(parseBankNotification(message, context)?.kind, "non_transaction", message);
+  }
+});
+
+test("unsettled or ambiguous movements never become automatic ledger entries", () => {
+  const context = { capturedAt: "2026-12-02T12:00:00Z" };
+  for (const message of [
+    "Account XX1234 debited INR 25 and INR 90 transferred from your account",
+    "Your a/c XX1234 is due to be debited INR 900 tomorrow",
+    "If your card is charged INR 100 the amount will be reversed",
+    "Your account XX1234 received a request to transfer INR 100",
+    "A/c XX1234 debited INR 12,34 on 02/12/2026",
+    "A/c XX1234 debited INR 100 is pending confirmation",
+    "Refund of INR 75 has not yet been credited to account XX1234",
+    "Refund of INR 75 could not be processed. Amount was not reversed",
+    "Your card ending 1234 could not be charged INR 850",
+    "Card ending 1234 charged INR 850 (pending)",
+    "Temporary verification charge of INR 1 charged to card XX1234",
+    "Your credit limit is INR 5,000",
+  ]) assert.notEqual(parseBankNotification(message, context)?.kind, "transaction", message);
+});
+
+test("handles completed card charges, ATM withdrawals and account deductions", () => {
+  for (const message of [
+    "Your card ending 1234 was charged INR 850.00 at TEST STORE",
+    "Cash withdrawal of INR 850 successful at ATM from A/c XX1234",
+    "INR 850 deducted from your account XX1234",
+  ]) {
+    const result = parseBankNotification(message, { capturedAt: "2026-12-02T12:00:00Z" });
+    assert.equal(result?.parsed?.amount, 850, message);
+    assert.equal(result.parsed.type, "expense");
+  }
+});

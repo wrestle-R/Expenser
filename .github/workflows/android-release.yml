@@ -3,90 +3,74 @@ on:
   push:
     tags: ['expenser-android-v*']
   workflow_dispatch:
-    inputs:
-      release_tag:
-        description: 'Release tag for a build prepared with local credentials'
-        type: string
-      apk_url:
-        description: 'Public EAS artifact URL from the verified local build'
-        type: string
-      apk_sha256:
-        description: 'SHA-256 of the APK from the verified local build'
-        type: string
-      eas_build_id:
-        description: 'Optional EAS build ID for the selected release tag'
-        type: string
-
 concurrency:
   group: expenser-android-release
   cancel-in-progress: false
-
 permissions:
   contents: read
-
 jobs:
-  credentials:
-    runs-on: ubuntu-24.04
-    outputs:
-      configured: ${{ steps.expo.outputs.configured }}
-    steps:
-      - id: expo
-        env:
-          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
-          APK_URL: ${{ inputs.apk_url }}
-        run: |
-          if [[ -n "$EXPO_TOKEN" || -n "$APK_URL" ]]; then
-            echo 'configured=true' >> "$GITHUB_OUTPUT"
-          else
-            echo 'Waiting for a signed EAS artifact prepared with local authentication. A dedicated Expo credential can also start builds directly from tags.' >> "$GITHUB_STEP_SUMMARY"
-          fi
   release:
-    needs: credentials
-    if: >-
-      needs.credentials.outputs.configured == 'true' &&
-      (github.ref_type == 'tag' && startsWith(github.ref_name, 'expenser-android-v') ||
-       github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' &&
-       startsWith(inputs.release_tag, 'expenser-android-v'))
+    if: (github.ref_type == 'tag' && startsWith(github.ref_name, 'expenser-android-v')) || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
     runs-on: ubuntu-24.04
-    timeout-minutes: 175
+    timeout-minutes: 40
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: ${{ inputs.release_tag || github.ref }}
           fetch-depth: 0
           persist-credentials: false
-      - run: git merge-base --is-ancestor HEAD origin/main
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: expo/package-lock.json
+      - name: Verify the release tag
+        if: github.ref_type == 'tag'
+        run: |
+          git merge-base --is-ancestor HEAD origin/main
+          test "$GITHUB_REF_NAME" = "expenser-android-v$(jq -er .version kotlin/android-config.json)"
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: 17
-      - uses: android-actions/setup-android@138b5fb1cf087fdb4c5f3c621466fe304d0cf2e3 # v4.0.3
-      - run: sdkmanager 'build-tools;36.0.0'
-      - run: npm ci --no-audit --no-fund --ignore-scripts
-        working-directory: expo
-      - run: npm test && ./node_modules/.bin/tsc --noEmit
-        working-directory: expo
-      - if: inputs.apk_url == ''
-        run: npm install --global eas-cli@18.4.0
-      - name: Build and verify the signed APK
+      - uses: android-actions/setup-android@138b5fb1cf087fdb4c5f3c621466fe304d0cf2e3
+      - run: sdkmanager 'platforms;android-36' 'build-tools;36.0.0'
+      - uses: gradle/actions/setup-gradle@v4
+      - run: ./gradlew --no-daemon testReleaseUnitTest lintRelease assembleRelease
+        working-directory: kotlin
+      - name: Sign and verify the native APK
         env:
-          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
-          EAS_BUILD_ID: ${{ inputs.eas_build_id }}
-          RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}
-          APK_URL: ${{ inputs.apk_url }}
-          APK_SHA256: ${{ inputs.apk_sha256 }}
-          EXPO_NO_TELEMETRY: '1'
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          git show "$GITHUB_SHA:.github/scripts/build-android-release.sh" > "$RUNNER_TEMP/build-android-release.sh"
-          bash "$RUNNER_TEMP/build-android-release.sh" "$RUNNER_TEMP/expenser-release" "$EAS_BUILD_ID" "$APK_URL" "$APK_SHA256"
+          umask 077
+          keystore=$(mktemp)
+          trap 'rm -f "$keystore"' EXIT
+          printf %s "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$keystore"
+          assets="$RUNNER_TEMP/expenser-release"
+          mkdir -p "$assets"
+          tools="$ANDROID_HOME/build-tools/36.0.0"
+          apk="$assets/expenser-android.apk"
+          "$tools/apksigner" sign --ks "$keystore" --ks-key-alias "$ANDROID_KEY_ALIAS" \
+            --ks-pass env:ANDROID_KEYSTORE_PASSWORD --key-pass env:ANDROID_KEY_PASSWORD \
+            --v4-signing-enabled false --out "$apk" kotlin/app/build/outputs/apk/release/app-release-unsigned.apk
+          signer=$("$tools/apksigner" verify --print-certs "$apk" | awk '/^Signer #1 certificate SHA-256 digest:/ {print $NF}')
+          test "$signer" = c17989c7c712754628b68736f56b66cb0a4e3f4a5849daa448817c0fd1716176
+          version=$(jq -er .version kotlin/android-config.json)
+          code=$(jq -er .versionCode kotlin/android-config.json)
+          badging=$("$tools/aapt" dump badging "$apk")
+          [[ "$badging" == "package: name='com.rdp.expenser' versionCode='$code' versionName='$version'"* ]]
+          jq --arg sha "$GITHUB_SHA" --arg digest "$(sha256sum "$apk" | cut -d ' ' -f 1)" \
+            --arg url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME/expenser-android.apk" \
+            --argjson bytes "$(stat -c %s "$apk")" \
+            '{version,versionCode,notes,packageName:"com.rdp.expenser",commit:$sha,sha256:$digest,apkUrl:$url,size:$bytes}' \
+            kotlin/android-config.json > "$assets/expenser-android.json"
+          jq -er '.notes[] | "- " + .' kotlin/android-config.json > "$assets/notes.md"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: expenser-signed
+          path: ${{ runner.temp }}/expenser-release/expenser-android.apk
+          if-no-files-found: error
       - name: Publish the APK and update manifest
+        if: github.ref_type == 'tag'
         env:
           GH_TOKEN: ${{ github.token }}
         run: bash .github/scripts/publish-android-release.sh "$RUNNER_TEMP/expenser-release"

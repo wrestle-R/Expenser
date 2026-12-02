@@ -1,9 +1,0 @@
-node_modules
-android
-ios
-.expo
-.env
-.env.*
-*.apk
-*.jks
-*.keystore

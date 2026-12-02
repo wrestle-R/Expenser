@@ -2,15 +2,11 @@
 
 The web app is available at [expenser-rdp.vercel.app](https://expenser-rdp.vercel.app).
 
-The [previous full Android APK](https://github.com/wrestle-R/Expenser/releases/download/v2.2.0-preview/expenser-full.apk) and [Expenser Lite APK](https://github.com/wrestle-R/Expenser/releases/download/v2.1.0-preview/expenser-lite.apk) are available on GitHub.
+Expenser tracks income and expenses on Android and the web. The Android app is written in Kotlin and Jetpack Compose. The [Android releases](https://github.com/wrestle-R/Expenser/releases) include the APK and update manifest.
 
-Personal transaction tracking on Android and the web.
-
-Expenser records income and expenses across Bank, Cash, and Splitwise. The Android apps parse supported transaction SMS locally, use cloud parsing when local rules cannot resolve a message, and keep saved transactions and edits available offline.
+After sign-in and Android SMS permission, Expenser queues incoming bank messages and imports confirmed movements when connected. Ambiguous messages appear in SMS review.
 
 Workflows can repeat on selected weekdays at a saved time and time zone. Home shows today’s scheduled entries; “Not today” skips or undoes that day without stopping the schedule. Entries keep their scheduled timestamp, and the server checks due workflows every minute.
-
-Lite uses the same account and SMS import, with a focused transactions screen for adding, editing, searching and deleting transactions. It installs beside the full app and needs its own sign-in and notification access. Lite supports ARM64 and ARMv7 phones.
 
 ## Desktop preview
 

@@ -23,9 +23,9 @@ export const metadata: Metadata = {
   title: "Expenser - Manage Your Finances",
   description: "Track your expenses, manage your balances, and take control of your financial life.",
   icons: {
-    icon: "/logo.svg",
-    shortcut: "/logo.svg",
-    apple: "/logo.svg",
+    icon: "/expenser-icon.png",
+    shortcut: "/expenser-icon.png",
+    apple: "/expenser-icon.png",
   },
 };
 

@@ -1,9 +1,10 @@
 "use client";
 
+import { LogoIcon } from "@/components/logo";
 import { type FormEvent, useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Eye, EyeOff, Wallet } from "lucide-react";
+import { Eye, EyeOff } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import {
   getAuthErrorMessage,
@@ -136,7 +137,7 @@ export default function SignUpPage() {
           <FieldGroup>
           <div className="flex flex-col gap-2 text-center">
             <div className="mx-auto flex size-12 items-center justify-center rounded-xl bg-primary text-primary-foreground">
-              <Wallet className="size-6" />
+              <LogoIcon className="size-6" />
             </div>
             <h1 className="text-3xl font-semibold tracking-tight">Create account</h1>
             <p className="text-sm text-muted-foreground">

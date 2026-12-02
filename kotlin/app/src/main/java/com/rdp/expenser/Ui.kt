@@ -379,13 +379,13 @@ internal fun Action(text: String, enabled: Boolean = true, onClick: () -> Unit) 
 @Composable
 internal fun OptionField(label: String, selected: String, options: List<String>, onChoose: (String) -> Unit) {
     var expanded by remember { mutableStateOf(false) }
-    AppsedDropdownMenuBox(expanded = expanded, onExpandedChange = { expanded = it }) {
+    ExposedDropdownMenuBox(expanded = expanded, onExpandedChange = { expanded = it }) {
         OutlinedTextField(
             value = selected, onValueChange = {}, label = { Text(label) }, readOnly = true, singleLine = true,
-            trailingIcon = { AppsedDropdownMenuDefaults.TrailingIcon(expanded) },
+            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded) },
             modifier = Modifier.menuAnchor(MenuAnchorType.PrimaryNotEditable).fillMaxWidth()
         )
-        AppsedDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+        ExposedDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
             options.forEach { value ->
                 DropdownMenuItem(text = { Text(value) }, onClick = { expanded = false; onChoose(value) })
             }

@@ -2,11 +2,11 @@
   "API_URL": "https://expenser-rdp.vercel.app",
   "SUPABASE_URL": "https://gyecojxcdmjulwtfuuoz.supabase.co",
   "SUPABASE_PUBLISHABLE_KEY": "sb_publishable_lLSV2oTNjQVYnOBtwPE5lg_zcx-bmqv",
-  "version": "2.3.0",
-  "versionCode": 103,
+  "version": "2.3.1",
+  "versionCode": 104,
   "notes": [
-    "Add [ignore] to an expense or income to keep it in your ledger and out of Analysis.",
-    "Opening entry forms and refreshing existing records takes less work.",
-    "Expense notifications use the Expenser icon. Bank SMS imports keep ambiguous messages in review."
+    "Home, transactions, and analysis load encrypted history in the background.",
+    "Sync preserves unchanged records and writes only changed transactions.",
+    "Android search and balance calculations do less work on large ledgers."
   ]
 }

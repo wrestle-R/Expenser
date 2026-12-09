@@ -218,37 +218,47 @@ internal class LocalData(context: Context) : SQLiteOpenHelper(context, "expenser
         }
     }
 
-    fun replace(owner: String, bucket: String, rows: List<JSONObject>) = transaction { db ->
+    fun replace(owner: String, bucket: String, rows: List<JSONObject>) = transactionIfChanged { db ->
         val localIds = db.query("edits", arrayOf("id"), "owner=? AND bucket=?", arrayOf(owner, bucket),
             null, null, null).use { cursor -> buildSet { while (cursor.moveToNext()) add(cursor.getString(0)) } }
         val ids = list(owner, "ids").filter { it.text("bucket") == bucket }
             .associate { it.text("remote") to it.text("local") }
-        list(owner, bucket).filter { it.text("_id") !in localIds }.forEach {
-            erase(db, owner, bucket, it.text("_id"))
-        }
-        for (row in rows) {
+        val previous = list(owner, bucket).filter { it.text("_id") !in localIds }
+        val incoming = rows.mapNotNull { row ->
             val remoteId = row.text("_id")
             val id = ids[remoteId] ?: remoteId
-            if (id.isEmpty() || id in localIds) continue
+            if (id.isEmpty() || id in localIds) return@mapNotNull null
             val value = row.copy().put("_id", id)
             if (bucket == "transactions") {
                 ids[value.text("exchangeExpenseId")]?.let { value.put("exchangeExpenseId", it) }
             }
-            write(db, owner, bucket, id, value)
+            value
         }
+        if (previous.size == incoming.size && previous.indices.all { previous[it].toString() == incoming[it].toString() }) {
+            return@transactionIfChanged false
+        }
+        previous.forEach { erase(db, owner, bucket, it.text("_id")) }
+        incoming.forEach { write(db, owner, bucket, it.text("_id"), it) }
+        true
+    }
+
+    private fun transaction(action: (SQLiteDatabase) -> Unit) = transactionIfChanged { db ->
+        action(db)
+        true
     }
 
     @Synchronized
-    private fun transaction(action: (SQLiteDatabase) -> Unit) {
+    private fun transactionIfChanged(action: (SQLiteDatabase) -> Boolean) {
         val db = writableDatabase
         db.beginTransaction()
+        val changed: Boolean
         try {
-            action(db)
+            changed = action(db)
             db.setTransactionSuccessful()
         } finally {
             db.endTransaction()
         }
-        revision.value++
+        if (changed) revision.value++
     }
 }
 

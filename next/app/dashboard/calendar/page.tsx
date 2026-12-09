@@ -126,14 +126,10 @@ export default function CalendarPage() {
   }, [currentMonth]);
 
   const navigateMonth = (direction: "next" | "prev") => {
-    setCurrentMonth((prev) => {
-      const nextMonth = direction === "next" ? addMonths(prev, 1) : subMonths(prev, 1);
-      // Disable going to future months
-      if (direction === "next" && isAfter(startOfMonth(nextMonth), startOfMonth(TODAY))) {
-        return prev;
-      }
-      return nextMonth;
-    });
+    const nextMonth = direction === "next" ? addMonths(currentMonth, 1) : subMonths(currentMonth, 1);
+    if (isAfter(nextMonth, startOfMonth(TODAY))) return;
+    setCurrentMonth(nextMonth);
+    setSelectedDate(isSameMonth(nextMonth, TODAY) ? TODAY : nextMonth);
   };
 
   const isNextDisabled = isSameMonth(currentMonth, TODAY) || isAfter(currentMonth, TODAY);
@@ -247,7 +243,7 @@ export default function CalendarPage() {
         />
       ) : view === "list" ? (
         <ListView
-          transactions={transactions}
+          eventsByDate={eventsByDate}
           currentMonth={currentMonth}
           numberClassName={numberClassName}
         />
@@ -468,21 +464,13 @@ function WeekView({ currentMonth, eventsByDate, numberClassName, today = new Dat
 
 /* ======================== LIST VIEW ======================== */
 interface ListViewProps {
-  transactions: Transaction[];
+  eventsByDate: Record<string, Transaction[]>;
   currentMonth: Date;
   numberClassName: string;
 }
-function ListView({ transactions, currentMonth, numberClassName }: ListViewProps) {
-  const monthEvents = transactions.filter((e: Transaction) => isSameMonth(new Date(e.date), currentMonth));
-
-  const grouped = monthEvents.reduce((acc: Record<string, Transaction[]>, event: Transaction) => {
-    const dateKey = format(new Date(event.date), "yyyy-MM-dd");
-    if (!acc[dateKey]) acc[dateKey] = [];
-    acc[dateKey].push(event);
-    return acc;
-  }, {});
-
-  const sortedDates = Object.keys(grouped).sort().reverse(); // newest first
+function ListView({ eventsByDate, currentMonth, numberClassName }: ListViewProps) {
+  const monthPrefix = `${format(currentMonth, "yyyy-MM")}-`;
+  const sortedDates = Object.keys(eventsByDate).filter((date) => date.startsWith(monthPrefix)).sort().reverse();
 
   if (sortedDates.length === 0) {
     return (
@@ -508,7 +496,7 @@ function ListView({ transactions, currentMonth, numberClassName }: ListViewProps
             </CardTitle>
           </CardHeader>
           <CardContent className="space-y-2">
-            {grouped[dateKey].map((event: Transaction) => (
+            {eventsByDate[dateKey].map((event: Transaction) => (
               <div
                 key={event._id}
                 className="flex items-center gap-3 p-3 rounded-lg border hover:bg-accent/30 transition-colors"
@@ -564,8 +552,7 @@ function TwoColumnView({
   const weekDays = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
   const selectedDateStr = format(selectedDate, "yyyy-MM-dd");
-  const selectedDayEvents = (eventsByDate[selectedDateStr] || [])
-    .sort((a: Transaction, b: Transaction) => new Date(b.date).getTime() - new Date(a.date).getTime());
+  const selectedDayEvents = eventsByDate[selectedDateStr] ?? [];
 
   return (
     <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">

@@ -42,6 +42,7 @@ internal fun importLegacyStorage(app: ExpenserApp) {
         val hidden = (read("@expenser_stealth_mode") ?: "true") == "true"
         val session = objectAt(sessionKey)
         if (session == null) {
+            if (app.data.get(DEVICE_OWNER, "settings", "lite-local-migrated") != null) return
             if (profile?.text("userId").isNullOrBlank() && oldImport.getString("bank_import_owner", null).isNullOrBlank()) {
                 val local = listOf("transactions", "workflows").associateWith { bucket ->
                     arrayAt("@expenser_$bucket").filter { it.text("userId").isBlank() && it.text("deletedAt").isBlank() }

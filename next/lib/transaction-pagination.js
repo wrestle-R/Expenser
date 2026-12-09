@@ -15,3 +15,17 @@ export function parseTransactionPage(searchParams) {
 export function transactionPageCursor(row) {
   return Buffer.from(JSON.stringify({ date: row.cursor_date, createdAt: row.cursor_created_at, id: row.id })).toString('base64url');
 }
+
+export function parseTransactionRange(params) {
+  if (!params.has('from') && !params.has('before')) return null;
+  const instant = (value) => {
+    if (!value || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{3})?Z$/.test(value)) return null;
+    const date = new Date(value);
+    const canonical = value.includes('.') ? value : value.replace(/Z$/, '.000Z');
+    return Number.isFinite(date.getTime()) && date.toISOString() === canonical ? date : null;
+  };
+  const from = instant(params.get('from'));
+  const before = instant(params.get('before'));
+  if (!from || !before || from >= before) throw new Error('Invalid transaction date range');
+  return { from: from.toISOString(), before: before.toISOString() };
+}

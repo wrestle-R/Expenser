@@ -1,4 +1,4 @@
-import { parseTransactionPage, transactionPageCursor } from "@/lib/transaction-pagination.js";
+import { parseTransactionPage, parseTransactionRange, transactionPageCursor } from "@/lib/transaction-pagination.js";
 import { NextResponse } from "next/server";
 import { randomUUID } from "node:crypto";
 import { financialRead, financialWrite, hydrate, type Cipher } from "@/lib/financial-db";
@@ -325,14 +325,19 @@ export async function GET(req: Request) {
     }
     const userId = authUser.userId;
 
-    let page;
-    try { page = parseTransactionPage(new URL(req.url).searchParams); }
+    let page, range;
+    try {
+      const params = new URL(req.url).searchParams;
+      page = parseTransactionPage(params);
+      range = parseTransactionRange(params);
+    }
     catch (error) { return NextResponse.json({ error: error instanceof Error ? error.message : "Invalid page" }, { status: 400 }); }
     return await financialRead(async (db, key) => {
       const cursor = page?.cursor;
       const metadata = await db<(TransactionRow & { cursor_date: string; cursor_created_at: string })[]>`
         select *, date::text as cursor_date, created_at::text as cursor_created_at
         from transactions where user_id = ${userId} and deleted_at is null
+          ${range ? db`and date >= ${range.from}::timestamptz and date < ${range.before}::timestamptz` : db``}
           ${cursor ? db`and (date, created_at, id) < (${cursor.date}::text::timestamptz, ${cursor.createdAt}::text::timestamptz, ${cursor.id}::uuid)` : db``}
         order by date desc, created_at desc, id desc
         ${page ? db`limit ${page.limit + 1}` : db``}

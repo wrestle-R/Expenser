@@ -99,6 +99,15 @@ test("concurrent duplicate POST requests recover in PostgreSQL", { skip: !availa
       } while (cursor);
       assert.equal(ids.size, 1001); assert.equal(pages, 5);
       assert.equal((await route('GET', undefined, '?limit=10000')).status, 400);
+      const from = '2026-10-23T12:00:00.000Z';
+      const before = '2026-10-23T12:00:00.124Z';
+      const window = `?limit=2&from=${from}&before=${before}`;
+      const bounded = await (await route('GET', undefined, window)).json();
+      assert.equal(bounded.transactions.length, 2);
+      assert.ok(bounded.nextCursor);
+      const excluded = await (await route('GET', undefined, `?limit=2&from=2026-10-01T00:00:00Z&before=${from}`)).json();
+      assert.deepEqual(excluded, { transactions: [], nextCursor: null });
+      assert.equal((await route('GET', undefined, '?from=2026-02-30T00:00:00Z&before=2026-03-12T00:00:00Z')).status, 400);
     });
 
     await t.test("latest balance choice resolves the batch across clients", async () => {

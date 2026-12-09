@@ -93,8 +93,8 @@ internal class Ledger(val activity: MainActivity, val owner: String) {
     val profile get() = data.get(owner, "profile", PROFILE_ID) ?: JSONObject()
     val transactions get() = data.list(owner, "transactions").sortedByDescending { it.text("date") }
     val methods get() = profile.optJSONArray("paymentMethods").strings().ifEmpty { paymentMethods }
-    fun categories(type: String) =
-        ((defaultCategories[type] ?: emptyList()) + data.list(owner, "categories")
+    fun categories(type: String, saved: List<JSONObject> = data.list(owner, "categories")) =
+        ((defaultCategories[type] ?: emptyList()) + saved
             .filter { it.text("type") == type }.map { it.text("name") }).distinctBy { it.lowercase() }
     fun setting(key: String) = data.get(owner, "settings", key) ?: JSONObject()
     fun setting(key: String, value: JSONObject) {

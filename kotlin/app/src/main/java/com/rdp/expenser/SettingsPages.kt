@@ -557,7 +557,7 @@ internal fun CategoryPage(ledger: Ledger, revision: Long) {
             if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error)
             Action("Add category", name.isNotBlank()) {
                 val label = name.trim()
-                if (label.length > 80 || ledger.categories(active).any { it.equals(label, true) }) {
+                if (label.length > 80 || ledger.categories(active, saved).any { it.equals(label, true) }) {
                     error = "Use a new category name with at most 80 characters."
                 } else {
                     ledger.save("categories", json("name" to label, "type" to active, "color" to colors.getValue(color)))
@@ -569,7 +569,7 @@ internal fun CategoryPage(ledger: Ledger, revision: Long) {
         val custom = saved.filter { it.text("type") == active }
         Panel {
             Heading("$type categories")
-            ledger.categories(active).forEach { label ->
+            ledger.categories(active, saved).forEach { label ->
                 val row = custom.find { it.text("name") == label }
                 Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp)) {

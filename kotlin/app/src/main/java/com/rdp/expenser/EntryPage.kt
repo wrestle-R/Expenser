@@ -168,8 +168,8 @@ internal fun EntryPage(ledger: Ledger, revision: Long, workflow: Boolean, origin
     val nextField = KeyboardActions(onNext = { keyboardFocus.moveFocus(FocusDirection.Next) })
     val finishTyping = KeyboardActions(onDone = { keyboardFocus.clearFocus() })
     val savedCategories = remember(ledger, revision) { ledger.data.list(ledger.owner, "categories") }
-    val categoryOptions = remember(ledger, revision, type, category, limited, workflow, original) {
-        (ledger.categories(type) + listOf(category)).filter(String::isNotBlank)
+    val categoryOptions = remember(ledger, savedCategories, type, category, limited, workflow, original) {
+        (ledger.categories(type, savedCategories) + listOf(category)).filter(String::isNotBlank)
             .distinctBy { it.lowercase(Locale.ROOT) }.filterNot {
                 it.equals("Exchange", true) && (limited || !workflow && original == null)
             }

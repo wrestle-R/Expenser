@@ -177,8 +177,11 @@ test("backfills a disposable ledger, survives re-runs, and refreshes changed cip
     const { transaction: expense } = await created.json();
     assert.equal((await transactions("POST", { ...base, clientRequestId: "expense-retry" })).status, 200);
     const exchange = await transactions("POST", { ...base, type: "income", category: "exchange",
-      amount: 20, exchangeExpenseId: expense._id });
+      amount: 20, exchangeExpenseId: expense._id, date: new Date(Date.parse(date) + 1000).toISOString() });
     assert.equal(exchange.status, 201);
+    const first = await (await transactions("GET", undefined, "?limit=1&include=exchange")).json();
+    assert.equal(first.transactions[0].exchangeExpenseId, expense._id);
+    assert.equal(first.linkedExpenses[0]._id, expense._id);
     assert.equal((await transactions("DELETE", undefined, "?id=" + expense._id)).status, 400);
     assert.equal((await transactions("PUT", { amount: 15 }, "?id=" + expense._id)).status, 400);
 

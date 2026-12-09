@@ -345,7 +345,7 @@ export async function GET(req: Request) {
       const visible = page ? metadata.slice(0, page.limit) : metadata;
       const rows = await hydrate(db, key, "transactions", userId, visible);
       const transactions = rows.map(mapTransactionRow);
-      let linkedExpenses;
+      let linkedExpenses: ReturnType<typeof mapTransactionRow>[] | undefined;
       if (page && params.get("include") === "exchange") {
         const visibleIds = new Set(rows.map((row) => row.id));
         const missing = [...new Set(rows.flatMap(({ exchange_expense_id: id }) => id && !visibleIds.has(id) ? [id] : []))];

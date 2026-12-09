@@ -218,9 +218,9 @@ internal class LocalData(context: Context) : SQLiteOpenHelper(context, "expenser
             true
         }
 
-    fun edits(owner: String): List<Edit> = readableDatabase.query(
-        "edits", arrayOf("seq", "bucket", "id", "verb", "payload"), "owner=?",
-        arrayOf(owner), null, null, "seq"
+    fun edits(owner: String, bucket: String? = null): List<Edit> = readableDatabase.query(
+        "edits", arrayOf("seq", "bucket", "id", "verb", "payload"), if (bucket == null) "owner=?" else "owner=? AND bucket=?",
+        if (bucket == null) arrayOf(owner) else arrayOf(owner, bucket), null, null, "seq"
     ).use { cursor ->
         buildList {
             while (cursor.moveToNext()) {

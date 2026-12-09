@@ -40,24 +40,42 @@ internal fun JSONObject.net(): Double {
     return if (text("type") == "income") amount else -amount + number("splitAmount")
 }
 
-internal fun Ledger.balance(method: String, rows: List<JSONObject>): Double {
-    val account = profile.optJSONArray("balanceAccounts").objects().find { it.text("paymentMethod") == method }
-    val localOpening = setting("opening-$method")
-    val override = localOpening.has("value") && (!cloud || data.edits(owner).any {
-        it.table == "profile" && it.body.optJSONObject("balances")?.has(method) == true
-    })
-    val opening = if (override) localOpening.number("value") else account?.number("openingBalance") ?: 0.0
-    val start = if (override) localOpening.text("date") else account?.text("openingAt").orEmpty()
-    val since = runCatching { java.time.Instant.parse(start) }.getOrNull()
-    val afterOpening = rows.filter { row ->
-        row.text("deletedAt").isBlank() && (since == null ||
-            runCatching { java.time.Instant.parse(row.text("date")) > since }.getOrDefault(false))
+internal fun Ledger.balances(rows: List<JSONObject>): Map<String, Double> {
+    val accounts = profile.optJSONArray("balanceAccounts").objects().associateBy { it.text("paymentMethod") }
+    val pending = if (cloud) data.edits(owner, "profile") else emptyList()
+    val openings = methods.associateWith { method ->
+        val account = accounts[method]
+        val local = setting("opening-$method")
+        val override = local.has("value") && (!cloud ||
+            pending.any { it.body.optJSONObject("balances")?.has(method) == true })
+        val value = if (override) local.number("value") else account?.number("openingBalance") ?: 0.0
+        val date = if (override) local.text("date") else account?.text("openingAt").orEmpty()
+        value to runCatching { java.time.Instant.parse(date) }.getOrNull()
     }
-    val posted = afterOpening.filter { it.text("paymentMethod") == method }
-        .sumOf { if (it.text("type") == "income") it.number("amount") else -it.number("amount") }
-    val receivables = if (method == "splitwise") afterOpening.filter { it.text("type") == "expense" }
-        .sumOf { it.number("splitAmount") } else 0.0
-    return opening + posted + receivables
+    val posted = openings.mapValues { 0.0 }.toMutableMap()
+    val splitwise = openings["splitwise"]
+    val splitwiseCutoff = splitwise?.second
+    var receivables = 0.0
+    for (row in rows) {
+        if (row.text("deletedAt").isNotBlank()) continue
+        val method = row.text("paymentMethod")
+        val account = openings[method]
+        val cutoff = account?.second
+        val expense = row.text("type") == "expense"
+        val date = if (cutoff != null || (expense && splitwiseCutoff != null)) {
+            runCatching { java.time.Instant.parse(row.text("date")) }.getOrNull()
+        } else null
+        if (account != null && (cutoff == null || date != null && date > cutoff)) {
+            val amount = if (row.text("type") == "income") row.number("amount") else -row.number("amount")
+            posted[method] = posted.getValue(method) + amount
+        }
+        if (expense && splitwise != null && (splitwiseCutoff == null || date != null && date > splitwiseCutoff)) {
+            receivables += row.number("splitAmount")
+        }
+    }
+    return openings.mapValues { (method, opening) ->
+        opening.first + posted.getValue(method) + if (method == "splitwise") receivables else 0.0
+    }
 }
 
 @Composable
@@ -65,7 +83,7 @@ internal fun HomePage(ledger: Ledger, revision: Long, go: (String) -> Unit, log:
     val snapshot = rememberLedgerTransactions(ledger, revision)
     val rows = snapshot.orEmpty()
     val workflows = remember(revision, ledger) { ledger.data.list(ledger.owner, "workflows") }
-    val balances = remember(revision, ledger, rows) { ledger.methods.associateWith { ledger.balance(it, rows) } }
+    val balances = remember(revision, ledger, rows) { ledger.balances(rows) }
     val hidden = ledger.setting("privacy").optBoolean("hidden")
     val online = onlineStatus()
     val colors = appColors

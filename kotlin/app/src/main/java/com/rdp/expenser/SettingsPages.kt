@@ -642,7 +642,8 @@ internal fun BalancePrompt(ledger: Ledger, revision: Long, visible: Boolean) {
 
 @Composable
 internal fun BalancePage(ledger: Ledger, revision: Long) {
-    val rows = remember(ledger, revision) { ledger.transactions }
+    val snapshot = rememberLedgerTransactions(ledger, revision)
+    val balances = remember(ledger, revision, snapshot) { snapshot?.let(ledger::balances) }
     val alerts = remember(ledger, revision) { ledger.data.list(ledger.owner, "alerts").filter { it.text("status") == "pending" } }
     var method by rememberSaveable { mutableStateOf(ledger.methods.first()) }
     var value by rememberSaveable { mutableStateOf("") }
@@ -662,7 +663,7 @@ internal fun BalancePage(ledger: Ledger, revision: Long) {
             for (key in ledger.methods) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     Text(paymentName(key))
-                    Text(money(ledger.balance(key, rows)))
+                    Text(money(balances?.get(key) ?: 0.0))
                 }
             }
         }
@@ -671,9 +672,9 @@ internal fun BalancePage(ledger: Ledger, revision: Long) {
             OptionField("Payment method", paymentName(method), ledger.methods.map(::paymentName)) {
                 method = ledger.methods.first { key -> paymentName(key) == it }
             }
-            Muted("Current balance · ${money(ledger.balance(method, rows))}")
+            Muted("Current balance · ${money(balances?.get(method) ?: 0.0)}")
             NumericField("New balance", value, currency = true, imeAction = androidx.compose.ui.text.input.ImeAction.Done) { value = it }
-            Action("Save balance", effective != null && effective.isFinite() && kotlin.math.abs(effective) <= 100_000_000) {
+            Action("Save balance", balances != null && effective != null && effective.isFinite() && kotlin.math.abs(effective) <= 100_000_000) {
                 if (effective != null) {
                     ledger.setting("opening-$method", json("date" to nowIso(), "value" to effective))
                     if (ledger.cloud) ledger.profile(json("balances" to json(method to effective)))

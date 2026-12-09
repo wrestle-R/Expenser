@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { financialWrite, hydrate, type Cipher } from "@/lib/financial-db";
+import { financialRead, financialWrite, hydrate, type Cipher } from "@/lib/financial-db";
 import { deleteFinancialRow, storeFinancialRows } from "@/lib/financial-records.mjs";
 import { getAuthenticatedUser } from "@/lib/auth";
 import { getApiErrorResponse } from "@/lib/api-errors";
@@ -82,6 +82,18 @@ async function saveCategory(
   return row;
 }
 
+async function loadCategories(db: typeof sql, key: Cipher, userId: string) {
+  const rows = await db<UserCategoryRow[]>`select * from user_categories where user_id = ${userId}`;
+  return hydrate(db, key, "user_categories", userId, rows);
+}
+
+function missingDefaults(rows: UserCategoryRow[]) {
+  const existing = new Set(rows.map((row) => `${row.type}:${row.name.toLowerCase()}`));
+  return CATEGORY_TYPES.flatMap((type) => DEFAULT_CATEGORIES[type]
+    .filter(({ name }) => !existing.has(`${type}:${name}`))
+    .map((category) => ({ ...category, type })));
+}
+
 export async function GET(req: Request) {
   try {
     const authUser = await getAuthenticatedUser(req);
@@ -90,17 +102,19 @@ export async function GET(req: Request) {
     }
     const userId = authUser.userId;
 
-    const categories = await financialWrite(userId, async (db, key) => {
-      for (const type of CATEGORY_TYPES) {
-        for (const { name, color } of DEFAULT_CATEGORIES[type]) {
-          await saveCategory(db, key, userId, type, name, color, false);
+    let rows = await financialRead((db, key) => loadCategories(db, key, userId));
+    if (missingDefaults(rows).length) {
+      rows = await financialWrite(userId, async (db, key) => {
+        const current = await loadCategories(db, key, userId);
+        for (const { type, name, color } of missingDefaults(current)) {
+          const saved = await saveCategory(db, key, userId, type, name, color, false);
+          if (saved) current.push(saved);
         }
-      }
-      const rows = await db<UserCategoryRow[]>`select * from user_categories where user_id = ${userId}`;
-      return (await hydrate(db, key, "user_categories", userId, rows))
-        .sort((left, right) => left.type.localeCompare(right.type) || left.name.localeCompare(right.name))
-        .map(mapUserCategoryRow);
-    });
+        return current;
+      });
+    }
+    const categories = rows.sort((left, right) => left.type.localeCompare(right.type) || left.name.localeCompare(right.name))
+      .map(mapUserCategoryRow);
     return NextResponse.json({ categories });
   } catch (error) {
     console.error("[API /categories GET] Error:", error instanceof Error ? error.name : "UnknownError");

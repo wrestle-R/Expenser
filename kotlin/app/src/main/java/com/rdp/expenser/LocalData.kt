@@ -271,6 +271,22 @@ internal class LocalData(context: Context) : SQLiteOpenHelper(context, "expenser
         if (previous.size == incoming.size && previous.indices.all { previous[it].toString() == incoming[it].toString() }) {
             return@transactionIfChanged false
         }
+        if (bucket == "transactions") {
+            // Consumers sort the ledger by date, so changing one row need not rewrite the entire snapshot.
+            val existing = previous.associateBy { it.text("_id") }
+            val retained = incoming.associateBy { it.text("_id") }
+            var changed = false
+            for (id in existing.keys - retained.keys) {
+                erase(db, owner, bucket, id)
+                changed = true
+            }
+            for ((id, value) in retained) {
+                if (existing[id]?.toString() == value.toString()) continue
+                write(db, owner, bucket, id, value)
+                changed = true
+            }
+            return@transactionIfChanged changed
+        }
         previous.forEach { erase(db, owner, bucket, it.text("_id")) }
         incoming.forEach { write(db, owner, bucket, it.text("_id"), it) }
         true

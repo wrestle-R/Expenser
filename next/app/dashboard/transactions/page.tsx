@@ -77,6 +77,8 @@ interface Transaction {
   date: string;
 }
 
+const TRANSACTIONS_PER_BATCH = 50;
+
 interface IWorkflow {
   _id: string;
   userId: string;
@@ -166,6 +168,7 @@ export default function TransactionsPage() {
   const { isStealthMode } = useStealthMode();
   const searchParams = useSearchParams();
   const [transactions, setTransactions] = useState<Transaction[]>([]);
+  const [visibleCount, setVisibleCount] = useState(TRANSACTIONS_PER_BATCH);
   const [workflows, setWorkflows] = useState<IWorkflow[]>([]);
   const [userCategories, setUserCategories] = useState<UserCategory[]>([]);
   const [loading, setLoading] = useState(true);
@@ -897,7 +900,7 @@ export default function TransactionsPage() {
           </div>
         ) : (
           <div className="divide-y">
-            {transactions.map((txn) => {
+            {transactions.slice(0, visibleCount).map((txn) => {
               const config = methodConfig[txn.paymentMethod as keyof typeof methodConfig] || methodConfig.bank;
               const display = getTransactionDisplayFields(txn);
               const linkedExpense = txn.exchangeExpenseId
@@ -1036,6 +1039,16 @@ export default function TransactionsPage() {
                 </div>
               );
             })}
+            {transactions.length > visibleCount && (
+              <div className="flex flex-wrap items-center justify-between gap-3 p-4">
+                <p className="text-sm text-muted-foreground">
+                  Showing {visibleCount} of {transactions.length} transactions
+                </p>
+                <Button variant="outline" onClick={() => setVisibleCount((count) => count + TRANSACTIONS_PER_BATCH)}>
+                  Show older transactions
+                </Button>
+              </div>
+            )}
           </div>
         )}
       </Card>

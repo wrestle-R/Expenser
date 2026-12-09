@@ -2,7 +2,7 @@
 
 import { fetchTransactionHistory } from "@/lib/fetch-transactions.js";
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useDeferredValue, useEffect, useMemo, useState } from "react";
 import {
   ArrowDownRight,
   ArrowUpRight,
@@ -73,6 +73,7 @@ export default function AnalysisPage() {
   const [selectedPaymentMethod, setSelectedPaymentMethod] = useState<string>("all");
   const [selectedCategory, setSelectedCategory] = useState<string>("all");
   const [search, setSearch] = useState("");
+  const deferredSearch = useDeferredValue(search);
 
   useEffect(() => {
     async function loadAnalysisData() {
@@ -130,9 +131,9 @@ export default function AnalysisPage() {
         paymentMethod:
           selectedPaymentMethod === "all" ? null : selectedPaymentMethod,
         category: selectedCategory === "all" ? null : selectedCategory,
-        search,
+        search: deferredSearch,
       }),
-    [analyzeExpenses, selectedMonth, selectedPaymentMethod, selectedCategory, search]
+    [analyzeExpenses, selectedMonth, selectedPaymentMethod, selectedCategory, deferredSearch]
   );
 
   const numberClassName = cn(

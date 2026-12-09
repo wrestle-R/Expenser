@@ -445,8 +445,9 @@ private fun WorkflowTag(label: String, ink: Color, background: Color, icon: Stri
 
 @Composable
 internal fun AnalysisPage(ledger: Ledger, revision: Long) {
-    val rows = remember(revision, ledger) {
-        ledger.transactions.filter {
+    val snapshot = rememberLedgerTransactions(ledger, revision)
+    val rows = remember(snapshot) {
+        snapshot.orEmpty().filter {
             it.text("deletedAt").isBlank() && !it.text("category").trim().equals(IGNORED_CATEGORY, ignoreCase = true)
         }
     }
@@ -479,6 +480,10 @@ internal fun AnalysisPage(ledger: Ledger, revision: Long) {
         AppHeader("Analysis", "${rows.size} active transactions") {
             AppIconButton("refresh-outline", "Refresh analysis", { SyncWorker.enqueue(ledger.app) })
             PrivacyAction(ledger, hidden)
+        }
+        if (snapshot == null) {
+            LinearProgressIndicator(Modifier.fillMaxWidth())
+            return@Column
         }
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 32.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)) {

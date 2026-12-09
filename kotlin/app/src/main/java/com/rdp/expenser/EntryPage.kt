@@ -82,9 +82,8 @@ internal fun EntryPage(ledger: Ledger, revision: Long, workflow: Boolean, origin
     var zone by rememberSaveable { mutableStateOf(schedule?.text("timeZone")?.ifBlank { null } ?: ZoneId.systemDefault().id) }
     var error by rememberSaveable { mutableStateOf("") }
     val exchangeVisible = !limited && !workflow && type == "income" && category.equals("Exchange", true)
-    val rows = remember(ledger, revision, exchangeVisible) {
-        if (exchangeVisible) ledger.transactions else emptyList()
-    }
+    val exchangeSnapshot = rememberLedgerTransactions(ledger, revision, exchangeVisible)
+    val rows = exchangeSnapshot.orEmpty()
     val remainingExpenses = remember(rows, original) {
         val offsets = rows.filter { it.text("exchangeExpenseId").isNotBlank() && it.text("_id") != original?.text("_id") }
             .groupBy { it.text("exchangeExpenseId") }.mapValues { (_, entries) -> entries.sumOf { it.number("amount") } }
@@ -112,6 +111,7 @@ internal fun EntryPage(ledger: Ledger, revision: Long, workflow: Boolean, origin
             !limited && type == "expense" && (share == null || !share.isFinite() || share < 0 || share > 0 && (total == null || share >= total)) ->
                 "Enter a split amount smaller than the total."
             category.isBlank() -> "Choose a category."
+            exchangeVisible && exchangeSnapshot == null -> "Expenses are still loading."
             exchangeVisible && exchange.isBlank() -> "Choose the expense this income offsets."
             exchangeVisible && total != null && total > (remainingExpenses[exchange] ?: 0.0) ->
                 "Enter no more than ${money(remainingExpenses[exchange] ?: 0.0)} for this expense."
@@ -278,7 +278,8 @@ internal fun EntryPage(ledger: Ledger, revision: Long, workflow: Boolean, origin
             }
         }
         if (exchangeVisible) {
-            OptionField("Offset an expense", exchangeOptions.entries.find { it.value == exchange }?.key ?: "Choose an expense",
+            OptionField("Offset an expense", exchangeOptions.entries.find { it.value == exchange }?.key
+                ?: if (exchangeSnapshot == null) "Loading expenses…" else "Choose an expense",
                 exchangeOptions.keys.toList()) { exchange = exchangeOptions[it].orEmpty() }
         }
         if (!workflow && !limited && original != null) {

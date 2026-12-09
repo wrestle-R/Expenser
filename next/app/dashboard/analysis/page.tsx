@@ -22,6 +22,7 @@ import {
   formatMonthKey,
   getExpenseMonthOptions,
   getNetExpenseAnalysis,
+  isAnalysisExpense,
   type ExchangeAwareTransaction,
 } from "@/lib/transaction-analysis";
 
@@ -110,7 +111,7 @@ export default function AnalysisPage() {
     return Array.from(
       new Set(
         transactions
-          .filter((transaction) => transaction.type === "expense")
+          .filter(isAnalysisExpense)
           .map((transaction) => transaction.category || "General")
       )
     ).sort((left, right) => left.localeCompare(right));
@@ -120,7 +121,7 @@ export default function AnalysisPage() {
     return Array.from(
       new Set(
         transactions
-          .filter((transaction) => transaction.type === "expense")
+          .filter(isAnalysisExpense)
           .map((transaction) => transaction.paymentMethod)
       )
     );

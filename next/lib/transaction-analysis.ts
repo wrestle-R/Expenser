@@ -1,3 +1,5 @@
+import { isIgnoredCategory } from "./transaction-category.js";
+
 export interface ExchangeAwareTransaction {
   _id: string;
   type: "income" | "expense";
@@ -93,7 +95,7 @@ export function getNetExpenseByCategory(transactions: ExchangeAwareTransaction[]
   const exchangeByExpenseId = new Map<string, number>();
 
   for (const transaction of transactions) {
-    if (transaction.type === "expense") {
+    if (isAnalysisExpense(transaction)) {
       expenseById.set(transaction._id, transaction);
       continue;
     }
@@ -152,11 +154,15 @@ export function formatMonthKey(monthKey: string) {
   });
 }
 
+export function isAnalysisExpense(transaction: Pick<ExchangeAwareTransaction, "type" | "category">) {
+  return transaction.type === "expense" && !isIgnoredCategory(transaction.category);
+}
+
 export function getExpenseMonthOptions(transactions: ExchangeAwareTransaction[]) {
   const monthKeys = Array.from(
     new Set(
       transactions
-        .filter((transaction) => transaction.type === "expense")
+        .filter(isAnalysisExpense)
         .map((transaction) => getMonthKey(transaction.date))
         .filter((monthKey) => monthKey !== "unknown")
     )
@@ -179,7 +185,7 @@ export function getNetExpenseAnalysis(
   const normalizedSearch = filters.search?.trim().toLowerCase() ?? "";
 
   const filteredExpenses = transactions.filter((transaction) => {
-    if (transaction.type !== "expense") {
+    if (!isAnalysisExpense(transaction)) {
       return false;
     }
 

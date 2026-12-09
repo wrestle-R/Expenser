@@ -1,0 +1,29 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { test } from "node:test";
+import { runInNewContext } from "node:vm";
+import ts from "typescript";
+
+const require = createRequire(import.meta.url);
+const exports = {};
+const source = readFileSync(new URL("./transaction-analysis.ts", import.meta.url), "utf8");
+runInNewContext(ts.transpileModule(source, {
+  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
+}).outputText, { exports, require });
+const { getExpenseMonthOptions, getNetExpenseAnalysis, getNetExpenseByCategory } = exports;
+
+test("ignored expenses stay out of net spending, its breakdown, and month filters", () => {
+  const rows = [
+    { _id: "meal", type: "expense", amount: 500, splitAmount: 100, category: "Food", date: "2026-11-15" },
+    { _id: "refund", type: "income", amount: 50, category: "Exchange", exchangeExpenseId: "meal" },
+    { _id: "transfer", type: "expense", amount: 900, category: " [IGNORE] ", date: "2026-12-15" },
+    { _id: "receipt", type: "income", amount: 800, category: "[ignore]", exchangeExpenseId: "meal" },
+  ];
+
+  const analysis = getNetExpenseAnalysis(rows);
+  assert.equal(analysis.expenseCount, 1);
+  assert.equal(analysis.breakdown[0].amount, 350);
+  assert.equal(JSON.stringify(getNetExpenseByCategory(rows)), JSON.stringify([{ category: "Food", amount: 350 }]));
+  assert.equal(getExpenseMonthOptions(rows).join(","), "2026-11");
+});

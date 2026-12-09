@@ -7,14 +7,13 @@ type Event={workflowId:string;localDate:string;scheduledAt:string;timeZone:strin
 export function ScheduledReminders({onChange}:{onChange:()=>void}) {
  const [events,setEvents]=useState<Event[]>([]),[error,setError]=useState(''),[saving,setSaving]=useState<string|null>(null);
  const {isStealthMode}=useStealthMode();
- const last=useRef(''),callback=useRef(onChange);callback.current=onChange;
+ const last=useRef('[]'),callback=useRef(onChange);callback.current=onChange;
  const load=useCallback(async()=>{
   const response=await fetch('/api/workflows/events',{cache:'no-store'});
   if(!response.ok)throw new Error('Could not refresh scheduled workflows. Please retry.');
   const data=await response.json();
-  setEvents(data.events);
   const signature=JSON.stringify(data.events);
-  if(signature!==last.current){last.current=signature;callback.current();}
+  if(signature!==last.current){last.current=signature;setEvents(data.events);callback.current();}
  },[]);
  useEffect(()=>{
   const refresh=()=>{if(document.visibilityState==='visible')void load().catch(()=>{});};

@@ -3,6 +3,7 @@
 import React, { createContext, useContext, useEffect, useState, useCallback } from "react";
 import { type Session } from "@supabase/supabase-js";
 import { createClient } from "@/lib/supabase/client";
+import { getSupabaseAnonKey, getSupabaseUrl } from "@/lib/supabase/config";
 import { withDefaultPaymentMethod } from "@/lib/payment-methods.js";
 
 export interface UserProfile {
@@ -143,6 +144,10 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
   };
 
   useEffect(() => {
+    if (!getSupabaseUrl() || !getSupabaseAnonKey()) {
+      setAuthLoaded(true);
+      return;
+    }
     const supabase = createClient();
     let mounted = true;
 

@@ -6,6 +6,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Eye, EyeOff } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
+import { useUserContext } from "@/context/UserContext";
 import { getAuthErrorMessage, isAuthRateLimitError } from "@/lib/auth-form";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -26,7 +27,8 @@ export default function SignInPage() {
   const router = useRouter();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [loading, setLoading] = useState(true);
+  const { authLoaded, isSignedIn } = useUserContext();
+  const loading = !authLoaded || isSignedIn;
   const [submitting, setSubmitting] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState("");
@@ -37,15 +39,8 @@ export default function SignInPage() {
   const cooldownActive = cooldownRemainingMs > 0;
 
   useEffect(() => {
-    const supabase = createClient();
-    supabase.auth.getSession().then(({ data }) => {
-      if (data.session) {
-        router.replace("/dashboard");
-        return;
-      }
-      setLoading(false);
-    }).catch(() => setLoading(false));
-  }, [router]);
+    if (isSignedIn) router.replace("/dashboard");
+  }, [isSignedIn, router]);
 
   useEffect(() => {
     if (!cooldownActive) return;

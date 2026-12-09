@@ -2,11 +2,9 @@
   "API_URL": "https://expenser-rdp.vercel.app",
   "SUPABASE_URL": "https://gyecojxcdmjulwtfuuoz.supabase.co",
   "SUPABASE_PUBLISHABLE_KEY": "sb_publishable_lLSV2oTNjQVYnOBtwPE5lg_zcx-bmqv",
-  "version": "2.3.1",
-  "versionCode": 104,
+  "version": "2.3.2",
+  "versionCode": 105,
   "notes": [
-    "Home, transactions, and analysis load encrypted history in the background.",
-    "Sync preserves unchanged records and writes only changed transactions.",
-    "Android search and balance calculations do less work on large ledgers."
+    "Restored automatic signing and publishing for Android updates."
   ]
 }

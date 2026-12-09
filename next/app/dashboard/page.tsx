@@ -96,9 +96,9 @@ export default function DashboardPage() {
   return (
     <div className="space-y-6">
       {/* Greeting */}
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-start justify-between gap-3">
         <div data-tutorial-target="dashboard-welcome">
-          <h1 className="text-2xl font-bold">
+          <h1 className="break-words text-2xl font-bold">
             Welcome back, {profile.name.split(" ")[0]}!
           </h1>
           <p className="text-muted-foreground">
@@ -184,11 +184,11 @@ export default function DashboardPage() {
                 return (
                   <div
                     key={txn._id}
-                    className="flex items-center justify-between p-4"
+                    className="flex items-center justify-between gap-3 p-4"
                   >
-                    <div className="flex items-center gap-3">
+                    <div className="flex min-w-0 items-center gap-3">
                       <div
-                        className={`rounded-lg p-2 ${
+                        className={`shrink-0 rounded-lg p-2 ${
                           txn.type === "income"
                             ? "bg-emerald-500/10"
                             : "bg-red-500/10"
@@ -200,8 +200,8 @@ export default function DashboardPage() {
                           <TrendingDown className="size-4 text-red-500" />
                         )}
                       </div>
-                      <div>
-                        <p className="font-medium text-sm">
+                      <div className="min-w-0">
+                        <p className="break-words text-sm font-medium">
                           {display.description}
                         </p>
                         <p className="text-xs text-muted-foreground">
@@ -217,7 +217,7 @@ export default function DashboardPage() {
                       </div>
                     </div>
                     <p
-                      className={`font-semibold flex items-center gap-0.5 ${
+                      className={`flex shrink-0 items-center gap-0.5 font-semibold ${
                         txn.type === "income"
                           ? "text-emerald-500"
                           : "text-red-500"

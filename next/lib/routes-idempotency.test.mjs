@@ -52,6 +52,23 @@ test("concurrent duplicate POST requests recover in PostgreSQL", { skip: !availa
     }
     await prepareEncryptedStorage(database);
     await cutOverEncryptedStorage(database, cipher);
+    await t.test("ignored categories seed once and both kinds of ignored entry still move the balance", async () => {
+      const categories = financialRouteFixture(database, cipher, other, "categories");
+      const responses = await Promise.all([categories("GET"), categories("GET")]);
+      for (const response of responses) {
+        assert.equal(response.status, 200);
+        const body = await response.json();
+        assert.deepEqual(body.categories.filter(({ name }) => name === "[ignore]").map(({ type }) => type), ["expense", "income"]);
+      }
+      const ledger = financialRouteFixture(database, cipher, other, "transactions");
+      for (const [type, amount] of [["expense", 30], ["income", 50]]) {
+        assert.equal((await ledger("POST", { type, amount, paymentMethod: "cash", category: "[ignore]" })).status, 201);
+      }
+      const history = await (await ledger("GET")).json();
+      assert.equal(history.transactions.filter(({ category }) => category === "[ignore]").length, 2);
+      const profile = financialRouteFixture(database, cipher, other, "user/profile");
+      assert.equal((await (await profile("GET")).json()).profile.balances.cash, 20);
+    });
     for (const [name, identity] of [
       ["transactions", { clientRequestId: "transaction-request" }],
       ["transactions", { importSource: "bank_sms", importSourceKey: "canonical:123" }],

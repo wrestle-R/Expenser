@@ -58,10 +58,14 @@ internal fun paymentName(method: String) = when(method) {
     "splitwise" -> "Splitwise"
     else -> method
 }
-internal fun money(value: Double): String = NumberFormat.getCurrencyInstance(Locale.forLanguageTag("en-IN")).apply {
-    maximumFractionDigits = 2
-    minimumFractionDigits = 0
-}.format(if (value == 0.0) 0.0 else value)
+private val moneyFormatter = ThreadLocal.withInitial {
+    NumberFormat.getCurrencyInstance(Locale.forLanguageTag("en-IN")).apply {
+        maximumFractionDigits = 2
+        minimumFractionDigits = 0
+    }
+}
+
+internal fun money(value: Double): String = moneyFormatter.get().format(if (value == 0.0) 0.0 else value)
 internal fun JSONObject.label(): String = text("description").ifBlank { text("category") }.ifBlank { "Transaction" }
 internal fun JSONObject.day(): LocalDate? =
     runCatching { Instant.parse(text("date")).atZone(ZoneId.systemDefault()).toLocalDate() }.getOrNull()

@@ -295,7 +295,7 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
             val suffix = row.text("importedAccountSuffix").takeIf { it.isNotBlank() }?.let { " · Bank •••• $it" }.orEmpty()
             val occurred = runCatching { Instant.parse(row.text("date")).toEpochMilli() }.getOrDefault(System.currentTimeMillis())
             val notification = NotificationCompat.Builder(app, "imports")
-                .setSmallIcon(android.R.drawable.ic_dialog_email)
+                .setSmallIcon(R.drawable.ic_notification)
                 .setContentTitle("Expense added")
                 .setContentText(if (hidden) "Add a category to finish reviewing it." else
                     "${money(row.number("amount"))} · ${row.label()}$suffix")

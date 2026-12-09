@@ -219,7 +219,8 @@ internal class LocalData(context: Context) : SQLiteOpenHelper(context, "expenser
     }
 
     fun replace(owner: String, bucket: String, rows: List<JSONObject>) = transaction { db ->
-        val localIds = edits(owner).filter { it.table == bucket }.map { it.id }.toSet()
+        val localIds = db.query("edits", arrayOf("id"), "owner=? AND bucket=?", arrayOf(owner, bucket),
+            null, null, null).use { cursor -> buildSet { while (cursor.moveToNext()) add(cursor.getString(0)) } }
         val ids = list(owner, "ids").filter { it.text("bucket") == bucket }
             .associate { it.text("remote") to it.text("local") }
         list(owner, bucket).filter { it.text("_id") !in localIds }.forEach {

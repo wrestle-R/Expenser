@@ -63,26 +63,35 @@ const EVENT_DOT_COLORS = {
 
 export default function CalendarPage() {
   const { isStealthMode } = useStealthMode();
-  const [transactions, setTransactions] = useState<Transaction[]>([]);
-  const [loading, setLoading] = useState(true);
   const [currentMonth, setCurrentMonth] = useState<Date>(startOfMonth(TODAY));
   const [selectedDate, setSelectedDate] = useState<Date>(TODAY);
   const [view, setView] = useState<"month" | "list" | "2col" | "week">("2col");
+  const [snapshot, setSnapshot] = useState<{ month: number; rows: Transaction[]; error?: string } | null>(null);
+  const [attempt, setAttempt] = useState(0);
+  const month = currentMonth.getTime();
+  const transactions = useMemo(() => snapshot?.month === month ? snapshot.rows : [], [snapshot, month]);
+  const error = snapshot?.month === month ? snapshot.error : undefined;
+  const loading = snapshot?.month !== month;
 
   useEffect(() => {
+    const controller = new AbortController();
+    const selectedMonth = new Date(month);
+    const range = {
+      from: startOfWeek(selectedMonth, { weekStartsOn: 0 }).toISOString(),
+      before: startOfWeek(addDays(endOfMonth(selectedMonth), 7), { weekStartsOn: 0 }).toISOString(),
+    };
     async function fetchTransactions() {
       try {
-        const data = await fetchTransactionHistory<Transaction>();
-        setTransactions(data.transactions);
-      } catch (error) {
-        console.error("[Calendar] Failed to load transactions:", error);
-      } finally {
-        setLoading(false);
+        const data = await fetchTransactionHistory<Transaction>(fetch, { range, signal: controller.signal });
+        if (!controller.signal.aborted) setSnapshot({ month, rows: data.transactions });
+      } catch {
+        if (!controller.signal.aborted) setSnapshot({ month, rows: [], error: "Could not load calendar transactions." });
       }
     }
 
-    fetchTransactions();
-  }, []);
+    void fetchTransactions();
+    return () => controller.abort();
+  }, [month, attempt]);
 
   const numberClassName = cn(
     "transition-all duration-200",
@@ -211,6 +220,13 @@ export default function CalendarPage() {
             <div className="flex items-center justify-center min-h-[400px]">
               <div className="text-muted-foreground animate-pulse">Loading events...</div>
             </div>
+          </CardContent>
+        </Card>
+      ) : error ? (
+        <Card>
+          <CardContent className="flex flex-wrap items-center justify-between gap-3 p-6">
+            <p role="alert">{error}</p>
+            <Button variant="outline" onClick={() => { setSnapshot(null); setAttempt((value) => value + 1); }}>Try again</Button>
           </CardContent>
         </Card>
       ) : view === "month" ? (

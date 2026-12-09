@@ -526,6 +526,7 @@ export default function TransactionsPage() {
     }
 
     setEditSaving(true);
+    const linkedExpense = exchangeRows?.find(({ _id }) => _id === editExchangeExpenseId);
     setTransactions((current) =>
       current.map((transaction) =>
         transaction._id === editingTransaction._id
@@ -545,6 +546,9 @@ export default function TransactionsPage() {
 
       if (res.ok) {
         const data = await res.json();
+        if (linkedExpense && data.transaction.exchangeExpenseId === linkedExpense._id) {
+          setLinkedExpenses((current) => [...current.filter(({ _id }) => _id !== linkedExpense._id), linkedExpense]);
+        }
         setTransactions((current) =>
           current.map((transaction) =>
             transaction._id === data.transaction._id
@@ -601,6 +605,7 @@ export default function TransactionsPage() {
     const finalCategory = newCategory === "other" && customCategory ? customCategory : newCategory;
     
     const requestId = crypto.randomUUID();
+    const linkedExpense = exchangeRows?.find(({ _id }) => _id === newExchangeExpenseId);
     const payload = {
       clientRequestId: requestId,
       type: newType,
@@ -635,6 +640,9 @@ export default function TransactionsPage() {
 
       if (res.ok) {
         const data = await res.json();
+        if (linkedExpense && data.transaction.exchangeExpenseId === linkedExpense._id) {
+          setLinkedExpenses((current) => [...current.filter(({ _id }) => _id !== linkedExpense._id), linkedExpense]);
+        }
         setTransactions((current) => [
           data.transaction,
           ...current.filter((transaction) => transaction._id !== optimisticId && transaction._id !== data.transaction._id),

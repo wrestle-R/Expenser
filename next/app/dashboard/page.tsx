@@ -54,7 +54,7 @@ const methodConfig = {
 };
 
 export default function DashboardPage() {
-  const { profile, loading, refreshProfile } = useUserContext();
+  const { profile, refreshProfile } = useUserContext();
   const { isStealthMode } = useStealthMode();
   const [transactions, setTransactions] = useState<Transaction[]>([]);
   const [loadingTxns, setLoadingTxns] = useState(true);
@@ -68,7 +68,7 @@ export default function DashboardPage() {
   const refreshScheduled = useCallback(() => { void fetchTransactions(); void refreshProfile(); }, [fetchTransactions,refreshProfile]);
 
 
-  if (loading || !profile) {
+  if (!profile) {
     return (
       <div className="space-y-6">
         <div className="h-8 w-48 animate-pulse rounded bg-muted" />

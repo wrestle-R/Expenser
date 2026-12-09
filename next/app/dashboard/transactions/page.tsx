@@ -947,13 +947,13 @@ export default function TransactionsPage() {
                           {config.label}
                         </Badge>
                         {display.category && display.category !== "General" && (
-                          <Badge variant="outline" className="text-xs">
-                            {display.category}
+                          <Badge variant="outline" className="max-w-full text-xs" title={display.category}>
+                            <span className="truncate">{display.category}</span>
                           </Badge>
                         )}
                         {linkedExpenseDisplay && (
-                          <Badge variant="outline" className="text-xs">
-                            Offsets {linkedExpenseDisplay.category}
+                          <Badge variant="outline" className="max-w-full text-xs" title={`Offsets ${linkedExpenseDisplay.category}`}>
+                            <span className="truncate">Offsets {linkedExpenseDisplay.category}</span>
                           </Badge>
                         )}
                         <span className="hidden text-xs text-muted-foreground sm:inline">
@@ -998,6 +998,7 @@ export default function TransactionsPage() {
                       <Button
                         variant="ghost"
                         size="icon"
+                        aria-label="Edit transaction"
                         className="size-8 text-muted-foreground hover:text-primary"
                         onClick={() => handleEditClick(txn)}
                       >
@@ -1009,6 +1010,7 @@ export default function TransactionsPage() {
                           <Button
                             variant="ghost"
                             size="icon"
+                            aria-label="Delete transaction"
                             className="size-8 text-muted-foreground hover:text-destructive"
                             onClick={() => setDeleteId(txn._id)}
                           >

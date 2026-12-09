@@ -5,6 +5,11 @@ on:
   pull_request:
     paths: ['kotlin/**', 'next/**', '.github/workflows/kotlin-android.yml']
   workflow_dispatch:
+    inputs:
+      emulator_fixture:
+        type: boolean
+        default: false
+        description: Build the debug app for the local emulator fixture
 permissions:
   contents: read
 jobs:
@@ -22,14 +27,22 @@ jobs:
       - uses: android-actions/setup-android@138b5fb1cf087fdb4c5f3c621466fe304d0cf2e3 # v4.0.3
       - run: sdkmanager 'platforms;android-36' 'build-tools;36.0.0'
       - uses: gradle/actions/setup-gradle@v4
-      - run: ./gradlew --no-daemon --max-workers=2 testDebugUnitTest assembleDebug
+      - run: |
+          if [[ "$BUILD_EMULATOR_FIXTURE" == true ]]; then export EXPENSER_EMULATOR_FIXTURE=base; fi
+          ./gradlew --no-daemon --max-workers=2 testDebugUnitTest assembleDebug
+        env:
+          BUILD_EMULATOR_FIXTURE: ${{ inputs.emulator_fixture }}
         working-directory: kotlin
       - uses: actions/upload-artifact@v4
         with:
-          name: expenser-kotlin-debug
+          name: ${{ inputs.emulator_fixture && 'expenser-kotlin-fixture' || 'expenser-kotlin-debug' }}
           path: kotlin/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
-      - run: ./gradlew --no-daemon --max-workers=2 lintDebug
+      - run: |
+          if [[ "$BUILD_EMULATOR_FIXTURE" == true ]]; then export EXPENSER_EMULATOR_FIXTURE=base; fi
+          ./gradlew --no-daemon --max-workers=2 lintDebug
+        env:
+          BUILD_EMULATOR_FIXTURE: ${{ inputs.emulator_fixture }}
         working-directory: kotlin
   web:
     runs-on: ubuntu-24.04

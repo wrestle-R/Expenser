@@ -526,7 +526,6 @@ export default function TransactionsPage() {
     }
 
     setEditSaving(true);
-    const snapshot = transactions;
     setTransactions((current) =>
       current.map((transaction) =>
         transaction._id === editingTransaction._id
@@ -558,7 +557,9 @@ export default function TransactionsPage() {
         throw new Error(data?.error || "Failed to update transaction");
       }
     } catch (err) {
-      setTransactions(snapshot);
+      setTransactions((current) => current.map((transaction) =>
+        transaction._id === editingTransaction._id ? editingTransaction : transaction
+      ));
       console.error("[Transactions] Error updating:", err);
       alert(err instanceof Error ? err.message : "Failed to update transaction");
     } finally {
@@ -599,7 +600,9 @@ export default function TransactionsPage() {
     setSaving(true);
     const finalCategory = newCategory === "other" && customCategory ? customCategory : newCategory;
     
+    const requestId = crypto.randomUUID();
     const payload = {
+      clientRequestId: requestId,
       type: newType,
       amount: Number(newAmount),
       description: newDescription.trim(),
@@ -612,8 +615,7 @@ export default function TransactionsPage() {
           : undefined,
     };
 
-    const snapshot = transactions;
-    const optimisticId = `optimistic-${crypto.randomUUID()}`;
+    const optimisticId = `optimistic-${requestId}`;
     const optimisticTransaction: Transaction = {
       _id: optimisticId,
       ...payload,
@@ -635,14 +637,14 @@ export default function TransactionsPage() {
         const data = await res.json();
         setTransactions((current) => [
           data.transaction,
-          ...current.filter((transaction) => transaction._id !== optimisticId),
+          ...current.filter((transaction) => transaction._id !== optimisticId && transaction._id !== data.transaction._id),
         ]);
       } else {
         const data = await res.json().catch(() => null);
         throw new Error(data?.error || "Failed to add transaction");
       }
     } catch (err) {
-      setTransactions(snapshot);
+      setTransactions((current) => current.filter((transaction) => transaction._id !== optimisticId));
       console.error("[Transactions] Error adding:", err);
       alert(err instanceof Error ? err.message : "Failed to add transaction");
     } finally {
@@ -653,8 +655,9 @@ export default function TransactionsPage() {
   const handleConfirmDelete = async () => {
     if (!deleteId || loading || loadingMore) return;
     setDeleting(true);
-    const snapshot = transactions;
     const targetId = deleteId;
+    const index = transactions.findIndex((transaction) => transaction._id === targetId);
+    const removed = transactions[index];
     setTransactions((current) =>
       current.filter((transaction) => transaction._id !== targetId)
     );
@@ -668,7 +671,9 @@ export default function TransactionsPage() {
         throw new Error(data?.error || "Failed to delete transaction");
       }
     } catch (err) {
-      setTransactions(snapshot);
+      if (removed) setTransactions((current) => current.some(({ _id }) => _id === targetId) ? current : [
+        ...current.slice(0, index), removed, ...current.slice(index),
+      ]);
       console.error("[Transactions] Error deleting:", err);
       alert(err instanceof Error ? err.message : "Failed to delete transaction");
     } finally {
@@ -1098,7 +1103,7 @@ export default function TransactionsPage() {
                 )}
                 <Button variant="outline" disabled={loadingMore || saving || editSaving || deleting}
                   onClick={() => void fetchTransactions(nextCursor)}>
-                  {loadingMore ? "Loading…" : "Show older transactions"}
+                  {loadingMore ? "Loading…" : listError ? "Try again" : "Show older transactions"}
                 </Button>
               </div>
             )}
@@ -1311,7 +1316,7 @@ export default function TransactionsPage() {
               className="w-full"
               onClick={handleUpdateTransaction}
               disabled={
-                editSaving ||
+                editSaving || loading || loadingMore || Boolean(showEditExchangeOptions && exchangeMessage) ||
                 !editCategory.trim() ||
                 (!isPendingReviewEdit && (!editAmount || !editMethod))
               }

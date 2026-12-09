@@ -39,7 +39,7 @@ internal data class Edit(
     val body: JSONObject
 )
 
-internal class LocalData(context: Context) : SQLiteOpenHelper(context, "expenser.db", null, 1) {
+internal class LocalData(context: Context) : SQLiteOpenHelper(context, "expenser.db", null, 2) {
     val revision = MutableStateFlow(0L)
     private val key: SecretKey by lazy {
         val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
@@ -57,9 +57,16 @@ internal class LocalData(context: Context) : SQLiteOpenHelper(context, "expenser
         db.execSQL("CREATE TABLE records (owner TEXT, bucket TEXT, id TEXT, payload BLOB NOT NULL, PRIMARY KEY(owner,bucket,id))")
         db.execSQL("CREATE TABLE edits (seq INTEGER PRIMARY KEY AUTOINCREMENT, owner TEXT, bucket TEXT, id TEXT, verb TEXT, payload BLOB NOT NULL)")
         db.execSQL("CREATE INDEX edits_owner ON edits(owner,seq)")
+        createEditIndex(db)
     }
 
-    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        if (oldVersion < 2) createEditIndex(db)
+    }
+
+    private fun createEditIndex(db: SQLiteDatabase) {
+        db.execSQL("CREATE INDEX edits_owner_bucket_id ON edits(owner,bucket,id)")
+    }
 
     private fun seal(record: JSONObject, scope: String): ByteArray {
         val cipher = Cipher.getInstance("AES/GCM/NoPadding").apply {

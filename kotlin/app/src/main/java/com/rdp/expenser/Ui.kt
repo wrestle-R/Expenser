@@ -109,7 +109,7 @@ internal class Ledger(val activity: MainActivity, val owner: String) {
     fun setting(key: String) = data.get(owner, "settings", key) ?: JSONObject()
     fun setting(key: String, value: JSONObject) {
         data.put(owner, "settings", key, value)
-        if (key == "privacy") refreshWidgets(app)
+        if (key == "privacy") scheduleWidgetRefresh(app)
     }
 
     fun save(table: String, source: JSONObject, existing: JSONObject? = null,
@@ -148,7 +148,7 @@ internal class Ledger(val activity: MainActivity, val owner: String) {
 
     private fun changed() {
         SyncWorker.enqueue(app)
-        refreshWidgets(app)
+        scheduleWidgetRefresh(app)
     }
 }
 
@@ -213,7 +213,7 @@ internal fun ExpenserRoot(activity: MainActivity, incoming: Intent?, clear: () -
             }
             SyncWorker.enqueue(activity)
         }
-        refreshWidgets(activity)
+        scheduleWidgetRefresh(activity)
     }
     LaunchedEffect(message) {
         if (message.isNotBlank()) {

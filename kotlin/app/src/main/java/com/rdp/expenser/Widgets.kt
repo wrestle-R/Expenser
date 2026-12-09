@@ -8,6 +8,20 @@ import android.content.Context
 import android.content.Intent
 import android.os.Bundle
 import android.widget.RemoteViews
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
+
+private val widgetRefreshes = Executors.newSingleThreadExecutor()
+private val refreshQueued = AtomicBoolean()
+
+internal fun scheduleWidgetRefresh(context: Context) {
+    val app = context.applicationContext
+    if (!refreshQueued.compareAndSet(false, true)) return
+    widgetRefreshes.execute {
+        refreshQueued.set(false)
+        refreshWidgets(app)
+    }
+}
 
 internal fun refreshWidgets(context: Context) {
     val manager = AppWidgetManager.getInstance(context)

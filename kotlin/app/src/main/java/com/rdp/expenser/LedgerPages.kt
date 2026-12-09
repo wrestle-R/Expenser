@@ -34,6 +34,9 @@ import org.json.JSONObject
 import java.time.LocalDate
 import java.time.YearMonth
 import kotlin.math.roundToInt
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
 
 internal fun JSONObject.net(): Double {
     val amount = number("amount")
@@ -281,22 +284,35 @@ internal fun TransactionPage(ledger: Ledger, revision: Long, reviewFilter: Boole
     var query by rememberSaveable { mutableStateOf("") }
     var limit by rememberSaveable { mutableIntStateOf(40) }
     val pending = remember(rows) { rows.filter { it.text("reviewStatus") == "needs_category" } }
-    val searchable = remember(rows) {
-        rows.map { row ->
-            row to searchText(listOf("description", "category", "paymentMethod", "amount",
-                "importedBankReference", "importedAccountSuffix").joinToString(" ") { row.text(it) })
+    val search = query.trim()
+    val filtering = search.isNotEmpty()
+    val searchable by produceState<SearchIndex?>(null, filtering, rows) {
+        if (filtering) value = withContext(Dispatchers.Default) {
+            SearchIndex(rows, rows.map { row ->
+                ensureActive()
+                row to searchText(searchFields.joinToString(" ") { row.text(it) })
+            })
         }
     }
-    val filtered = remember(searchable, query) {
-        val words = searchText(query).split(Regex("\\s+")).filter(String::isNotBlank)
-        searchable.filter { (_, index) -> words.all(index::contains) }.map { it.first }
+    val currentIndex = searchable?.takeIf { it.rows === rows }
+    val matches by produceState<SearchMatches?>(null, currentIndex, search) {
+        if (currentIndex != null && filtering) value = withContext(Dispatchers.Default) {
+            val words = searchText(search).split(searchWhitespace)
+            val results = currentIndex.values.mapNotNull { (row, text) ->
+                ensureActive()
+                row.takeIf { words.all(text::contains) }
+            }
+            SearchMatches(currentIndex, search, results)
+        }
     }
+    val result = matches?.takeIf { it.index === currentIndex && it.query == search }
+    val filtered = if (filtering) result?.rows.orEmpty() else rows
     LaunchedEffect(reviewFilter, pending.firstOrNull()?.text("_id")) {
         if (reviewFilter) pending.firstOrNull()?.let(edit)
     }
     Column(Modifier.fillMaxSize()) {
         val subtitle = if (snapshot == null) "Loading transactions" else
-            (if (query.isBlank()) "" else "${filtered.size} matches · ") + "${rows.size} total transactions"
+            (if (filtering && result != null) "${filtered.size} matches · " else "") + "${rows.size} total transactions"
         AppHeader("Transactions", subtitle) {
             AppIconButton("refresh-outline", "Refresh transactions", { SyncWorker.enqueue(ledger.app) })
             PrivacyAction(ledger, hidden)
@@ -320,7 +336,9 @@ internal fun TransactionPage(ledger: Ledger, revision: Long, reviewFilter: Boole
                     edit(pending.first())
                 }
             }
-            if (filtered.isEmpty()) item {
+            if (filtering && result == null) item {
+                LinearProgressIndicator(Modifier.fillMaxWidth())
+            } else if (filtered.isEmpty()) item {
                 EmptyLedger("receipt-outline", if (query.isBlank()) "No transactions yet" else "No matching transactions",
                     if (query.isBlank()) "Add your first transaction" else "Clear search",
                     { if (query.isBlank()) onAdd() else query = "" })
@@ -339,6 +357,11 @@ internal fun TransactionPage(ledger: Ledger, revision: Long, reviewFilter: Boole
         }
     }
 }
+
+private data class SearchIndex(val rows: List<JSONObject>, val values: List<Pair<JSONObject, String>>)
+private data class SearchMatches(val index: SearchIndex, val query: String, val rows: List<JSONObject>)
+private val searchWhitespace = Regex("\\s+")
+private val searchFields = listOf("description", "category", "paymentMethod", "amount", "importedBankReference", "importedAccountSuffix")
 
 private fun searchText(value: String) =
     java.text.Normalizer.normalize(value, java.text.Normalizer.Form.NFKC).lowercase(java.util.Locale.ROOT)

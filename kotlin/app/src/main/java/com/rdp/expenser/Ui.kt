@@ -91,7 +91,16 @@ internal class Ledger(val activity: MainActivity, val owner: String) {
     val data = app.data
     val cloud = owner != DEVICE_OWNER
     val profile get() = data.get(owner, "profile", PROFILE_ID) ?: JSONObject()
-    val transactions get() = data.list(owner, "transactions").sortedByDescending { it.text("date") }
+    private data class TransactionSnapshot(val revision: Long, val rows: List<JSONObject>)
+    @Volatile private var transactionSnapshot: TransactionSnapshot? = null
+    val transactions: List<JSONObject>
+        get() {
+            val currentRevision = data.revision.value
+            transactionSnapshot?.takeIf { it.revision == currentRevision }?.let { return it.rows }
+            val rows = data.list(owner, "transactions").sortedByDescending { it.text("date") }
+            if (data.revision.value == currentRevision) transactionSnapshot = TransactionSnapshot(currentRevision, rows)
+            return rows
+        }
     val methods get() = profile.optJSONArray("paymentMethods").strings().ifEmpty { paymentMethods }
     fun categories(type: String, saved: List<JSONObject> = data.list(owner, "categories")) =
         ((defaultCategories[type] ?: emptyList()) + saved
@@ -141,6 +150,14 @@ internal class Ledger(val activity: MainActivity, val owner: String) {
         refreshWidgets(app)
     }
 }
+
+@Composable
+internal fun rememberLedgerTransactions(ledger: Ledger, revision: Long, enabled: Boolean = true): List<JSONObject>? =
+    key(ledger, enabled) {
+        produceState<List<JSONObject>?>(null, revision) {
+            if (enabled) value = withContext(Dispatchers.IO) { ledger.transactions }
+        }.value
+    }
 
 @Composable
 internal fun ExpenserRoot(activity: MainActivity, incoming: Intent?, clear: () -> Unit) {

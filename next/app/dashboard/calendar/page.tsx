@@ -35,6 +35,7 @@ import {
   isSameMonth,
   isSameDay,
   isAfter,
+  parseISO,
 } from "date-fns";
 
 const TODAY = new Date();
@@ -147,7 +148,7 @@ export default function CalendarPage() {
         <div className="flex items-center gap-2 flex-wrap">
           {/* Month Navigation */}
           <div className="flex items-center gap-1 border rounded-lg px-1 py-0.5">
-            <Button variant="ghost" size="icon" className="h-8 w-8" onClick={() => navigateMonth("prev")}>
+            <Button variant="ghost" size="icon" className="h-8 w-8" aria-label="Previous month" onClick={() => navigateMonth("prev")}>
               <ChevronLeft className="h-4 w-4" />
             </Button>
             <span className="text-xs text-muted-foreground px-1 hidden lg:inline">
@@ -158,6 +159,7 @@ export default function CalendarPage() {
               size="icon" 
               className="h-8 w-8" 
               onClick={() => navigateMonth("next")}
+              aria-label="Next month"
               disabled={isNextDisabled}
             >
               <ChevronRight className="h-4 w-4" />
@@ -483,8 +485,8 @@ function ListView({ transactions, currentMonth, numberClassName }: ListViewProps
         <Card key={dateKey}>
           <CardHeader className="pb-2">
             <CardTitle className="text-base font-medium">
-              {format(new Date(dateKey), "EEEE, MMMM d, yyyy")}
-              {isSameDay(new Date(dateKey), TODAY) && (
+              {format(parseISO(dateKey), "EEEE, MMMM d, yyyy")}
+              {isSameDay(parseISO(dateKey), TODAY) && (
                 <Badge variant="secondary" className="ml-2 text-xs">Today</Badge>
               )}
             </CardTitle>

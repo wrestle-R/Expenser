@@ -441,18 +441,25 @@ internal fun AnalysisPage(ledger: Ledger, revision: Long) {
     val hidden = ledger.setting("privacy").optBoolean("hidden")
     val colors = appColors
     val month = YearMonth.now()
-    val income = rows.filter { it.text("type") == "income" }.sumOf { it.number("amount") }
-    val expenses = rows.filter { it.text("type") == "expense" }
-    val cost = expenses.sumOf { (-it.net()).coerceAtLeast(0.0) }
-    val methods = expenses.groupBy { paymentName(it.text("paymentMethod")) }.map { (name, group) ->
-        name to group.sumOf { (-it.net()).coerceAtLeast(0.0) }
-    }.sortedByDescending { it.second }.take(5)
-    val recent = expenses.filter { it.day()?.let(YearMonth::from) == month }
-    val categories = recent.groupBy { row ->
-        row.text("category").takeUnless { it.isBlank() || it.equals("bank import", true) } ?: "Uncategorized"
-    }.entries.mapIndexed { index, (name, group) ->
-        ChartSlice(name, group.sumOf { (-it.net()).coerceAtLeast(0.0) }, chartColors[index % chartColors.size])
-    }.sortedByDescending { it.amount }
+    val income = remember(rows) { rows.sumOf { if (it.text("type") == "income") it.number("amount") else 0.0 } }
+    val expenses = remember(rows) { rows.filter { it.text("type") == "expense" } }
+    val cost = remember(expenses) { expenses.sumOf { (-it.net()).coerceAtLeast(0.0) } }
+    val methods = remember(expenses) {
+        val totals = linkedMapOf<String, Double>()
+        for (expense in expenses) {
+            val method = paymentName(expense.text("paymentMethod"))
+            totals[method] = (totals[method] ?: 0.0) + (-expense.net()).coerceAtLeast(0.0)
+        }
+        totals.toList().sortedByDescending { it.second }.take(5)
+    }
+    val recent = remember(expenses, month) { expenses.filter { it.day()?.let(YearMonth::from) == month } }
+    val categories = remember(recent) {
+        recent.groupBy { row ->
+            row.text("category").takeUnless { it.isBlank() || it.equals("bank import", true) } ?: "Uncategorized"
+        }.entries.mapIndexed { index, (name, group) ->
+            ChartSlice(name, group.sumOf { (-it.net()).coerceAtLeast(0.0) }, chartColors[index % chartColors.size])
+        }.sortedByDescending { it.amount }
+    }
     val total = categories.sumOf { it.amount }
     val net = income - cost
 

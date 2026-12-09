@@ -69,7 +69,7 @@ export default function AnalysisPage() {
   const [balanceHistory, setBalanceHistory] = useState<BalanceHistoryItem[]>([]);
   const [balanceStats, setBalanceStats] = useState<BalanceStats | null>(null);
   const [loading, setLoading] = useState(true);
-  const [selectedMonth, setSelectedMonth] = useState<string>("");
+  const [monthOverride, setSelectedMonth] = useState("");
   const [selectedPaymentMethod, setSelectedPaymentMethod] = useState<string>("all");
   const [selectedCategory, setSelectedCategory] = useState<string>("all");
   const [search, setSearch] = useState("");
@@ -100,12 +100,7 @@ export default function AnalysisPage() {
   }, []);
 
   const monthOptions = useMemo(() => getExpenseMonthOptions(transactions), [transactions]);
-
-  useEffect(() => {
-    if (!selectedMonth && monthOptions[0]) {
-      setSelectedMonth(monthOptions[0]);
-    }
-  }, [monthOptions, selectedMonth]);
+  const selectedMonth = monthOverride || monthOptions[0] || "";
 
   const categoryOptions = useMemo(() => {
     return Array.from(
@@ -210,7 +205,7 @@ export default function AnalysisPage() {
           >
             Newer
           </button>
-          <div className="min-w-44 rounded-lg bg-muted px-3 py-2 text-center text-sm font-semibold">
+          <div className="min-w-0 flex-1 rounded-lg bg-muted px-3 py-2 text-center text-sm font-semibold sm:min-w-44">
             {selectedMonth ? formatMonthKey(selectedMonth) : "No month available"}
           </div>
           <button

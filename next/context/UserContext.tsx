@@ -82,6 +82,7 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
 
     try {
       setLoading(true);
+      setError(null);
 
       const res = await fetch("/api/user/profile");
       if (res.ok) {
@@ -104,18 +105,16 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
       if (cached) {
         try {
           const cachedProfile = JSON.parse(cached);
-          setProfile({
-            ...cachedProfile,
-            paymentMethods: withDefaultPaymentMethod(cachedProfile?.paymentMethods),
-          });
-        } catch {
-          setError("Failed to load profile");
-        }
+          if (cachedProfile.userId === session?.user.id) {
+            setProfile({ ...cachedProfile, paymentMethods: withDefaultPaymentMethod(cachedProfile.paymentMethods) });
+          }
+        } catch { /* An unreadable saved profile cannot help this request. */ }
       }
+      setError("Could not load your profile. Try again in a moment.");
     } finally {
       setLoading(false);
     }
-  }, [authLoaded, isSignedIn, readErrorMessage]);
+  }, [authLoaded, isSignedIn, readErrorMessage, session?.user.id]);
 
   const updateProfile = async (data: Partial<UserProfile>) => {
     try {

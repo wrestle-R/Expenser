@@ -54,7 +54,7 @@ const methodConfig = {
 };
 
 export default function DashboardPage() {
-  const { profile, refreshProfile } = useUserContext();
+  const { profile, error, refreshProfile } = useUserContext();
   const { isStealthMode } = useStealthMode();
   const [transactions, setTransactions] = useState<Transaction[]>([]);
   const [loadingTxns, setLoadingTxns] = useState(true);
@@ -68,6 +68,14 @@ export default function DashboardPage() {
   const refreshScheduled = useCallback(() => { void fetchTransactions(); void refreshProfile(); }, [fetchTransactions,refreshProfile]);
 
 
+  if (!profile && error) {
+    return (
+      <Card className="items-start gap-3 p-6">
+        <p role="alert">{error}</p>
+        <Button variant="outline" onClick={() => void refreshProfile()}>Try again</Button>
+      </Card>
+    );
+  }
   if (!profile) {
     return (
       <div className="space-y-6">

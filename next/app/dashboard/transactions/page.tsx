@@ -1,8 +1,8 @@
 "use client";
 
-import { fetchTransactionHistory } from "@/lib/fetch-transactions.js";
+import { fetchTransactionHistory, fetchTransactionPage } from "@/lib/fetch-transactions.js";
 
-import React, { useEffect, useState, useCallback, useMemo } from "react";
+import React, { useEffect, useState, useCallback, useMemo, useRef } from "react";
 import { useUserContext } from "@/context/UserContext";
 import { useStealthMode } from "@/context/StealthContext";
 import { useSearchParams } from "next/navigation";
@@ -168,7 +168,12 @@ export default function TransactionsPage() {
   const { isStealthMode } = useStealthMode();
   const searchParams = useSearchParams();
   const [transactions, setTransactions] = useState<Transaction[]>([]);
-  const [visibleCount, setVisibleCount] = useState(TRANSACTIONS_PER_BATCH);
+  const [nextCursor, setNextCursor] = useState<string | null>(null);
+  const [linkedExpenses, setLinkedExpenses] = useState<Transaction[]>([]);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [listError, setListError] = useState("");
+  const readRequest = useRef<AbortController | null>(null);
+  const [exchangeSnapshot, setExchangeSnapshot] = useState<{ rows: Transaction[]; error?: string } | null>(null);
   const [workflows, setWorkflows] = useState<IWorkflow[]>([]);
   const [userCategories, setUserCategories] = useState<UserCategory[]>([]);
   const [loading, setLoading] = useState(true);
@@ -219,31 +224,71 @@ export default function TransactionsPage() {
     (category) => !isPendingReviewEdit || category.id !== "exchange"
   );
   const transactionMap = useMemo(
-    () => new Map(transactions.map((transaction) => [transaction._id, transaction])),
-    [transactions],
+    () => new Map([...linkedExpenses, ...transactions].map((transaction) => [transaction._id, transaction])),
+    [linkedExpenses, transactions],
   );
   const showExchangeOptions = dialogOpen && newType === "income" && newCategory === "exchange";
   const showEditExchangeOptions = editDialogOpen && editType === "income" && editCategory === "exchange";
+  const needsExchangeHistory = showExchangeOptions || showEditExchangeOptions;
+  const exchangeRows = exchangeSnapshot?.rows;
+  useEffect(() => {
+    if (!needsExchangeHistory) return;
+    const controller = new AbortController();
+    void fetchTransactionHistory<Transaction>(fetch, { signal: controller.signal })
+      .then(({ transactions: rows }) => {
+        if (!controller.signal.aborted) setExchangeSnapshot({ rows });
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setExchangeSnapshot({ rows: [], error: "Could not load expenses. Reopen this form to try again." });
+      });
+    return () => {
+      controller.abort();
+      setExchangeSnapshot(null);
+    };
+  }, [needsExchangeHistory]);
+
   const exchangeExpenseOptions = useMemo(
-    () => showExchangeOptions ? getOffsettableExpenses(transactions) : [],
-    [transactions, showExchangeOptions],
+    () => showExchangeOptions && exchangeRows ? getOffsettableExpenses(exchangeRows) : [],
+    [exchangeRows, showExchangeOptions],
   );
   const editExchangeExpenseOptions = useMemo(
-    () => showEditExchangeOptions ? getOffsettableExpenses(transactions, {
+    () => showEditExchangeOptions && exchangeRows ? getOffsettableExpenses(exchangeRows, {
       includeExpenseId: editExchangeExpenseId,
       excludeExchangeId: editingTransaction?._id,
     }) : [],
-    [transactions, showEditExchangeOptions, editExchangeExpenseId, editingTransaction?._id],
+    [exchangeRows, showEditExchangeOptions, editExchangeExpenseId, editingTransaction?._id],
   );
+  const exchangeMessage = exchangeSnapshot?.error ?? (exchangeRows ? "" : "Loading expenses…");
 
-  const fetchTransactions = useCallback(async () => {
+  const fetchTransactions = useCallback(async (cursor: string | null = null) => {
+    readRequest.current?.abort();
+    const controller = new AbortController();
+    readRequest.current = controller;
+    setListError("");
+    if (cursor) setLoadingMore(true);
+    else {
+      setLoading(true);
+      setLoadingMore(false);
+    }
     try {
-      const data = await fetchTransactionHistory<Transaction>();
-      setTransactions(data.transactions);
-    } catch (err) {
-      console.error("[Transactions] Error:", err);
+      const page = await fetchTransactionPage<Transaction>({
+        limit: TRANSACTIONS_PER_BATCH, cursor, signal: controller.signal, includeExchange: true,
+      });
+      if (controller.signal.aborted) return;
+      setTransactions((current) => {
+        if (!cursor) return page.transactions;
+        const known = new Set(current.map(({ _id }) => _id));
+        return [...current, ...page.transactions.filter(({ _id }) => !known.has(_id))];
+      });
+      setLinkedExpenses((current) => cursor ? [...current, ...page.linkedExpenses] : page.linkedExpenses);
+      setNextCursor(page.nextCursor);
+    } catch {
+      if (!controller.signal.aborted) setListError(cursor ? "Could not load older transactions." : "Could not load transactions.");
     } finally {
-      setLoading(false);
+      if (readRequest.current === controller && !controller.signal.aborted) {
+        setLoading(false);
+        setLoadingMore(false);
+      }
     }
   }, []);
 
@@ -276,14 +321,14 @@ export default function TransactionsPage() {
   }, []);
 
   const refreshTransactionPage = useCallback(async () => {
-    setLoading(true);
     await fetchTransactions();
   }, [fetchTransactions]);
 
   useEffect(() => {
-    fetchTransactions();
-    fetchWorkflows();
-    fetchCategories();
+    void fetchTransactions();
+    void fetchWorkflows();
+    void fetchCategories();
+    return () => readRequest.current?.abort();
   }, [fetchCategories, fetchTransactions, fetchWorkflows]);
 
   useEffect(() => {
@@ -414,7 +459,7 @@ export default function TransactionsPage() {
   };
 
   const handleUpdateTransaction = async () => {
-    if (!editingTransaction) return;
+    if (!editingTransaction || loading || loadingMore || (showEditExchangeOptions && exchangeMessage)) return;
     const finalCategory = editCategory === "other" && editCustomCategory ? editCustomCategory : editCategory;
     const allowsCategoryReview = Boolean(editingTransaction.importSource);
     const nextDescription = editDescription.trim();
@@ -448,7 +493,7 @@ export default function TransactionsPage() {
 
       if (editType === "income" && editCategory === "exchange") {
         const summary = getExpenseOffsetSummary(
-          transactions,
+          exchangeRows ?? [],
           editExchangeExpenseId,
           editingTransaction._id
         );
@@ -522,7 +567,7 @@ export default function TransactionsPage() {
   };
 
   const handleAddTransaction = async () => {
-    if (!newAmount || !newMethod) return;
+    if (!newAmount || !newMethod || loading || loadingMore || (showExchangeOptions && exchangeMessage)) return;
     
     // Validate split amount
     if (isSplit && Number(splitAmount) >= Number(newAmount)) {
@@ -536,7 +581,7 @@ export default function TransactionsPage() {
     }
 
     if (newType === "income" && newCategory === "exchange") {
-      const summary = getExpenseOffsetSummary(transactions, newExchangeExpenseId);
+      const summary = getExpenseOffsetSummary(exchangeRows ?? [], newExchangeExpenseId);
 
       if (!summary) {
         alert("Selected expense is no longer available");
@@ -606,7 +651,7 @@ export default function TransactionsPage() {
   };
 
   const handleConfirmDelete = async () => {
-    if (!deleteId) return;
+    if (!deleteId || loading || loadingMore) return;
     setDeleting(true);
     const snapshot = transactions;
     const targetId = deleteId;
@@ -641,7 +686,7 @@ export default function TransactionsPage() {
           </p>
         </div>
         <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:items-center">
-          <Button className="w-full sm:w-auto" variant="outline" onClick={() => void refreshTransactionPage()}>
+          <Button className="w-full sm:w-auto" variant="outline" disabled={loading || loadingMore || saving || editSaving || deleting} onClick={() => void refreshTransactionPage()}>
             <RotateCcw className="mr-2 size-4" />
             Refresh
           </Button>
@@ -784,7 +829,7 @@ export default function TransactionsPage() {
                     value={newExchangeExpenseId}
                     onChange={(event) => setNewExchangeExpenseId(event.target.value)}
                   >
-                    <option value="">Select an expense transaction</option>
+                    <option value="">{exchangeMessage || "Select an expense transaction"}</option>
                     {exchangeExpenseOptions.map(({ transaction, remainingAmount }) => (
                       <option key={transaction._id} value={transaction._id}>
                         {formatExpenseOptionLabel(transaction, remainingAmount)}
@@ -873,7 +918,7 @@ export default function TransactionsPage() {
               <Button
                 className="w-full"
                 onClick={handleAddTransaction}
-                disabled={!newAmount || !newMethod || saving}
+                disabled={!newAmount || !newMethod || saving || loading || loadingMore || Boolean(showExchangeOptions && exchangeMessage)}
               >
                 {saving ? "Adding..." : "Add Transaction"}
               </Button>
@@ -891,6 +936,11 @@ export default function TransactionsPage() {
               <div key={i} className="h-14 animate-pulse rounded bg-muted" />
             ))}
           </div>
+        ) : listError && !transactions.length ? (
+          <div className="flex flex-wrap items-center justify-between gap-3 p-4">
+            <p role="alert">{listError}</p>
+            <Button variant="outline" onClick={() => void fetchTransactions()}>Try again</Button>
+          </div>
         ) : transactions.length === 0 ? (
           <div className="p-12 text-center text-muted-foreground">
             <p className="text-lg">No transactions yet</p>
@@ -900,7 +950,7 @@ export default function TransactionsPage() {
           </div>
         ) : (
           <div className="divide-y">
-            {transactions.slice(0, visibleCount).map((txn) => {
+            {transactions.map((txn) => {
               const config = methodConfig[txn.paymentMethod as keyof typeof methodConfig] || methodConfig.bank;
               const display = getTransactionDisplayFields(txn);
               const linkedExpense = txn.exchangeExpenseId
@@ -1041,13 +1091,14 @@ export default function TransactionsPage() {
                 </div>
               );
             })}
-            {transactions.length > visibleCount && (
+            {(nextCursor || listError) && (
               <div className="flex flex-wrap items-center justify-between gap-3 p-4">
-                <p className="text-sm text-muted-foreground">
-                  Showing {visibleCount} of {transactions.length} transactions
-                </p>
-                <Button variant="outline" onClick={() => setVisibleCount((count) => count + TRANSACTIONS_PER_BATCH)}>
-                  Show older transactions
+                {listError ? <p role="alert">{listError}</p> : (
+                  <p className="text-sm text-muted-foreground">Showing {transactions.length} transactions</p>
+                )}
+                <Button variant="outline" disabled={loadingMore || saving || editSaving || deleting}
+                  onClick={() => void fetchTransactions(nextCursor)}>
+                  {loadingMore ? "Loading…" : "Show older transactions"}
                 </Button>
               </div>
             )}
@@ -1168,7 +1219,7 @@ export default function TransactionsPage() {
                   value={editExchangeExpenseId}
                   onChange={(event) => setEditExchangeExpenseId(event.target.value)}
                 >
-                  <option value="">Select an expense transaction</option>
+                  <option value="">{exchangeMessage || "Select an expense transaction"}</option>
                   {editExchangeExpenseOptions.map(({ transaction, remainingAmount }) => (
                     <option key={transaction._id} value={transaction._id}>
                       {formatExpenseOptionLabel(transaction, remainingAmount)}

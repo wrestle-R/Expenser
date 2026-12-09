@@ -1,6 +1,7 @@
-export async function fetchTransactionPage({ limit = 250, cursor, range, signal } = {}, fetcher = fetch) {
+export async function fetchTransactionPage({ limit = 250, cursor, range, signal, includeExchange } = {}, fetcher = fetch) {
   const params = new URLSearchParams({ limit: String(limit) });
   if (cursor) params.set('cursor', cursor);
+  if (includeExchange) params.set('include', 'exchange');
   if (range) {
     params.set('from', range.from);
     params.set('before', range.before);
@@ -12,7 +13,7 @@ export async function fetchTransactionPage({ limit = 250, cursor, range, signal 
   const data = await response.json();
   if (!response.ok) throw new Error(data?.error || 'Could not load transactions');
   if (!Array.isArray(data.transactions)) throw new Error('Invalid transaction history response');
-  return { transactions: data.transactions, nextCursor: data.nextCursor ?? null };
+  return { transactions: data.transactions, nextCursor: data.nextCursor ?? null, linkedExpenses: data.linkedExpenses ?? [] };
 }
 
 export async function fetchRecentTransactions(limit, fetcher = fetch) {

@@ -69,6 +69,8 @@ export default function AnalysisPage() {
   const [balanceHistory, setBalanceHistory] = useState<BalanceHistoryItem[]>([]);
   const [balanceStats, setBalanceStats] = useState<BalanceStats | null>(null);
   const [loading, setLoading] = useState(true);
+  const [analysisError, setAnalysisError] = useState(false);
+  const [balanceStatus, setBalanceStatus] = useState<"loading" | "ready" | "error">("loading");
   const [monthOverride, setSelectedMonth] = useState("");
   const [selectedPaymentMethod, setSelectedPaymentMethod] = useState<string>("all");
   const [selectedCategory, setSelectedCategory] = useState<string>("all");
@@ -76,28 +78,34 @@ export default function AnalysisPage() {
   const deferredSearch = useDeferredValue(search);
 
   useEffect(() => {
-    async function loadAnalysisData() {
-      try {
-        const [transactionData, reconciliationRes] = await Promise.all([
-          fetchTransactionHistory<Transaction>(),
-          fetch("/api/bank-imports/reconcile?includeHistory=true"),
-        ]);
+    const controller = new AbortController();
+    const { signal } = controller;
 
-        setTransactions(transactionData.transactions ?? []);
+    void fetchTransactionHistory<Transaction>(fetch, { signal })
+      .then(({ transactions }) => {
+        if (!signal.aborted) setTransactions(transactions);
+      })
+      .catch(() => {
+        if (!signal.aborted) setAnalysisError(true);
+      })
+      .finally(() => {
+        if (!signal.aborted) setLoading(false);
+      });
 
-        if (reconciliationRes.ok) {
-          const reconciliationData = await reconciliationRes.json();
-          setBalanceHistory(reconciliationData.history ?? []);
-          setBalanceStats(reconciliationData.stats ?? null);
-        }
-      } catch (error) {
-        console.error("[Analysis] Failed to load transactions:", error);
-      } finally {
-        setLoading(false);
-      }
-    }
+    void fetch("/api/bank-imports/reconcile?includeHistory=true", { signal })
+      .then(async (response) => {
+        if (!response.ok) throw new Error("Could not load bank balance changes");
+        const result = await response.json();
+        if (signal.aborted) return;
+        setBalanceHistory(result.history ?? []);
+        setBalanceStats(result.stats ?? null);
+        setBalanceStatus("ready");
+      })
+      .catch(() => {
+        if (!signal.aborted) setBalanceStatus("error");
+      });
 
-    loadAnalysisData();
+    return () => controller.abort();
   }, []);
 
   const monthOptions = useMemo(() => getExpenseMonthOptions(transactions), [transactions]);
@@ -223,6 +231,8 @@ export default function AnalysisPage() {
           </button>
         </div>
       </div>
+
+      {analysisError && <p role="alert" className="text-sm text-destructive">Could not load transaction analysis.</p>}
 
       <Card className="p-4 shadow-sm">
         <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-[1fr_1fr_1fr_1.4fr]">
@@ -529,7 +539,12 @@ export default function AnalysisPage() {
               </div>
             ))}
 
-            {!loading && visibleBalanceHistory.length === 0 && (
+            {balanceStatus !== "ready" && (
+              <p role={balanceStatus === "error" ? "alert" : "status"} className="text-sm text-muted-foreground">
+                {balanceStatus === "error" ? "Could not load bank balance changes." : "Loading bank balance changes…"}
+              </p>
+            )}
+            {balanceStatus === "ready" && visibleBalanceHistory.length === 0 && (
               <div className="rounded-xl border border-dashed p-5 text-center text-sm text-muted-foreground">
                 No bank balance changes tracked yet.
               </div>

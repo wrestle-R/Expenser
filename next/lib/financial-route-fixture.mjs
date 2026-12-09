@@ -9,6 +9,7 @@ import * as pages from "./transaction-pagination.js";
 import * as history from "./balance-reconciliation.js";
 import * as paymentMethods from "./payment-methods.js";
 import * as dates from "./iso-date.js";
+import * as categories from "./transaction-category.js";
 import * as schedule from "./workflow-schedule.js";
 import * as records from "./financial-records.mjs";
 import * as transactionStorage from "./encrypted-transaction-storage.mjs";
@@ -55,6 +56,7 @@ export function financialRouteFixture(sql, cipher, ownerId, path) {
     "@/lib/payment-methods.js": paymentMethods,
     "@/lib/workflow-schedule.js": schedule,
     "@/lib/api-errors": errors,
+    "@/lib/transaction-category.js": categories,
   });
   return (method, body, query = "") => api[method](
     new Request(`http://localhost/api/${path}${query}`, { method, body: body === undefined ? undefined : JSON.stringify(body) }),

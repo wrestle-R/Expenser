@@ -36,6 +36,7 @@ import {
   Gift,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { IGNORED_CATEGORY } from "@/lib/transaction-category.js";
 
 const methodConfig = {
   bank: {
@@ -63,6 +64,7 @@ const EXPENSE_CATEGORIES = [
   { id: "transport", label: "Transport", icon: Car, color: "text-blue-600" },
   { id: "shopping", label: "Shopping", icon: ShoppingBag, color: "text-pink-600" },
   { id: "other", label: "Other", icon: MoreHorizontal, color: "text-gray-600" },
+  { id: IGNORED_CATEGORY, label: IGNORED_CATEGORY, icon: MoreHorizontal, color: "text-gray-600" },
 ];
 
 const INCOME_CATEGORIES = [
@@ -70,6 +72,7 @@ const INCOME_CATEGORIES = [
   { id: "gift", label: "Gift", icon: Gift, color: "text-violet-600" },
   { id: "exchange", label: "Exchange", icon: ArrowRightLeft, color: "text-sky-600" },
   { id: "other", label: "Other", icon: MoreHorizontal, color: "text-gray-600" },
+  { id: IGNORED_CATEGORY, label: IGNORED_CATEGORY, icon: MoreHorizontal, color: "text-gray-600" },
 ];
 
 function getCategoriesForType(type: "income" | "expense") {

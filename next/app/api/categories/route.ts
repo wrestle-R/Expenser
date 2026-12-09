@@ -3,6 +3,7 @@ import { financialWrite, hydrate, type Cipher } from "@/lib/financial-db";
 import { deleteFinancialRow, storeFinancialRows } from "@/lib/financial-records.mjs";
 import { getAuthenticatedUser } from "@/lib/auth";
 import { getApiErrorResponse } from "@/lib/api-errors";
+import { IGNORED_CATEGORY } from "@/lib/transaction-category.js";
 import {
   mapUserCategoryRow,
   sql,
@@ -24,12 +25,14 @@ const DEFAULT_CATEGORIES: Record<TransactionType, { name: string; color: string 
     { name: "transport", color: "#3b82f6" },
     { name: "shopping", color: "#ec4899" },
     { name: "other", color: "#6b7280" },
+    { name: IGNORED_CATEGORY, color: "#6b7280" },
   ],
   income: [
     { name: "salary", color: "#22c55e" },
     { name: "gift", color: "#a855f7" },
     { name: "exchange", color: "#0ea5e9" },
     { name: "other", color: "#6b7280" },
+    { name: IGNORED_CATEGORY, color: "#6b7280" },
   ],
 };
 

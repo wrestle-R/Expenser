@@ -21,7 +21,7 @@ import { cn } from "@/lib/utils";
 import {
   formatMonthKey,
   getExpenseMonthOptions,
-  getNetExpenseAnalysis,
+  createNetExpenseAnalyzer,
   isAnalysisExpense,
   type ExchangeAwareTransaction,
 } from "@/lib/transaction-analysis";
@@ -122,16 +122,17 @@ export default function AnalysisPage() {
     );
   }, [transactions]);
 
+  const analyzeExpenses = useMemo(() => createNetExpenseAnalyzer(transactions), [transactions]);
   const analysis = useMemo(
     () =>
-      getNetExpenseAnalysis(transactions, {
+      analyzeExpenses({
         monthKey: selectedMonth || null,
         paymentMethod:
           selectedPaymentMethod === "all" ? null : selectedPaymentMethod,
         category: selectedCategory === "all" ? null : selectedCategory,
         search,
       }),
-    [transactions, selectedMonth, selectedPaymentMethod, selectedCategory, search]
+    [analyzeExpenses, selectedMonth, selectedPaymentMethod, selectedCategory, search]
   );
 
   const numberClassName = cn(

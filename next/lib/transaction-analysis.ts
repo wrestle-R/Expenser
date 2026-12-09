@@ -188,73 +188,68 @@ export interface AnalysisFilters {
   search?: string | null;
 }
 
-export function getNetExpenseAnalysis(
-  transactions: ExchangeAwareTransaction[],
-  filters: AnalysisFilters = {}
-) {
-  const normalizedSearch = filters.search?.trim().toLowerCase() ?? "";
-
-  const filteredExpenses = transactions.filter((transaction) => {
-    if (!isAnalysisExpense(transaction)) {
-      return false;
-    }
-
-    if (filters.monthKey && getMonthKey(transaction.date) !== filters.monthKey) {
-      return false;
-    }
-
-    if (filters.paymentMethod && transaction.paymentMethod !== filters.paymentMethod) {
-      return false;
-    }
-
-    if (
-      filters.category &&
-      transaction.category.toLowerCase() !== filters.category.toLowerCase()
-    ) {
-      return false;
-    }
-
-    if (
-      normalizedSearch &&
-      !`${transaction.description ?? ""} ${transaction.category ?? ""}`
-        .toLowerCase()
-        .includes(normalizedSearch)
-    ) {
-      return false;
-    }
-
-    return true;
-  });
-
-  const expenseIds = new Set(filteredExpenses.map((transaction) => transaction._id));
-  const exchangeTotalsByExpenseId = new Map<string, number>();
+export function createNetExpenseAnalyzer(transactions: ExchangeAwareTransaction[]) {
+  const allExpenses: AnalysisExpense[] = [];
+  const byMonth = new Map<string, AnalysisExpense[]>();
+  const exchangeTotals = new Map<string, number>();
 
   for (const transaction of transactions) {
-    if (
-      !isExchangeTransaction(transaction) ||
-      !transaction.exchangeExpenseId ||
-      !expenseIds.has(transaction.exchangeExpenseId)
-    ) {
-      continue;
+    if (isAnalysisExpense(transaction)) {
+      const category = transaction.category || "General";
+      const expense = {
+        id: transaction._id,
+        category,
+        categoryKey: transaction.category.toLowerCase(),
+        paymentMethod: transaction.paymentMethod,
+        text: `${transaction.description ?? ""} ${transaction.category ?? ""}`.toLowerCase(),
+        baseAmount: getExpenseBaseAmount(transaction),
+      };
+      allExpenses.push(expense);
+      const month = getMonthKey(transaction.date);
+      const rows = byMonth.get(month);
+      if (rows) rows.push(expense);
+      else byMonth.set(month, [expense]);
+    } else if (isExchangeTransaction(transaction) && transaction.exchangeExpenseId) {
+      const id = transaction.exchangeExpenseId;
+      exchangeTotals.set(id, (exchangeTotals.get(id) ?? 0) + Number(transaction.amount));
     }
-
-    exchangeTotalsByExpenseId.set(
-      transaction.exchangeExpenseId,
-      (exchangeTotalsByExpenseId.get(transaction.exchangeExpenseId) ?? 0) +
-        Number(transaction.amount)
-    );
   }
 
+  return (filters: AnalysisFilters = {}) => summarizeExpenses(
+    filters.monthKey ? byMonth.get(filters.monthKey) ?? [] : allExpenses,
+    exchangeTotals,
+    filters,
+  );
+}
+
+interface AnalysisExpense {
+  id: string;
+  category: string;
+  categoryKey: string;
+  paymentMethod?: string;
+  text: string;
+  baseAmount: number;
+}
+
+function summarizeExpenses(
+  expenses: AnalysisExpense[],
+  exchangeTotals: Map<string, number>,
+  filters: AnalysisFilters,
+) {
+  const search = filters.search?.trim().toLowerCase();
+  const categoryKey = filters.category?.toLowerCase();
+  let expenseCount = 0;
   const categoryTotals = new Map<string, number>();
   let rawExpenseTotal = 0;
   let recoveredExchangeTotal = 0;
 
-  for (const expense of filteredExpenses) {
-    const baseAmount = getExpenseBaseAmount(expense);
-    const recoveredAmount = Math.min(
-      baseAmount,
-      exchangeTotalsByExpenseId.get(expense._id) ?? 0
-    );
+  for (const expense of expenses) {
+    if (filters.paymentMethod && expense.paymentMethod !== filters.paymentMethod) continue;
+    if (categoryKey && expense.categoryKey !== categoryKey) continue;
+    if (search && !expense.text.includes(search)) continue;
+    expenseCount++;
+    const baseAmount = expense.baseAmount;
+    const recoveredAmount = Math.min(baseAmount, exchangeTotals.get(expense.id) ?? 0);
     const netAmount = Math.max(0, baseAmount - recoveredAmount);
 
     rawExpenseTotal += baseAmount;
@@ -277,6 +272,10 @@ export function getNetExpenseAnalysis(
     rawExpenseTotal,
     recoveredExchangeTotal,
     netExpenseTotal: Math.max(0, rawExpenseTotal - recoveredExchangeTotal),
-    expenseCount: filteredExpenses.length,
+    expenseCount,
   };
+}
+
+export function getNetExpenseAnalysis(transactions: ExchangeAwareTransaction[], filters: AnalysisFilters = {}) {
+  return createNetExpenseAnalyzer(transactions)(filters);
 }

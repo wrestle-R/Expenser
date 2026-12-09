@@ -132,7 +132,7 @@ internal class LocalData(context: Context) : SQLiteOpenHelper(context, "expenser
             if (transaction != null) {
                 val transactionId = transaction.getString("_id")
                 val current = get(owner, "transactions", transactionId)
-                if (edits(owner).none { it.table == "transactions" && it.id == transactionId }) {
+                if (!hasPendingEdit(db, owner, "transactions", transactionId)) {
                     write(db, owner, "transactions", transactionId, transaction)
                 }
                 if (notify && transaction.text("reviewStatus") == "needs_category" &&
@@ -232,6 +232,10 @@ internal class LocalData(context: Context) : SQLiteOpenHelper(context, "expenser
         }
     }
 
+    private fun hasPendingEdit(db: SQLiteDatabase, owner: String, bucket: String, id: String): Boolean =
+        db.rawQuery("SELECT 1 FROM edits WHERE owner=? AND bucket=? AND id=? LIMIT 1", arrayOf(owner, bucket, id))
+            .use { it.moveToFirst() }
+
     fun acknowledge(owner: String, edit: Edit, row: JSONObject?) = transaction { db ->
         val remoteId = row?.text("_id").orEmpty()
         if (remoteId.isNotEmpty() && remoteId != edit.id && edit.table in listOf("transactions", "workflows", "categories")) {
@@ -239,7 +243,7 @@ internal class LocalData(context: Context) : SQLiteOpenHelper(context, "expenser
                 "bucket" to edit.table, "local" to edit.id, "remote" to remoteId))
         }
         db.delete("edits", "seq=? AND owner=?", arrayOf(edit.seq.toString(), owner))
-        if (row != null && edits(owner).none { it.table == edit.table && it.id == edit.id }) {
+        if (row != null && !hasPendingEdit(db, owner, edit.table, edit.id)) {
             val value = row.copy().put("_id", edit.id)
             if (edit.table == "transactions" && edit.body.text("exchangeExpenseId").isNotEmpty()) {
                 value.put("exchangeExpenseId", edit.body.text("exchangeExpenseId"))

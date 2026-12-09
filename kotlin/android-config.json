@@ -3,8 +3,10 @@
   "SUPABASE_URL": "https://gyecojxcdmjulwtfuuoz.supabase.co",
   "SUPABASE_PUBLISHABLE_KEY": "sb_publishable_lLSV2oTNjQVYnOBtwPE5lg_zcx-bmqv",
   "version": "2.3.0",
-  "versionCode": 102,
+  "versionCode": 103,
   "notes": [
-    "Bank SMS import uses stricter rules and keeps ambiguous messages in review."
+    "Add [ignore] to an expense or income to keep it in your ledger and out of Analysis.",
+    "Opening entry forms and refreshing existing records takes less work.",
+    "Expense notifications use the Expenser icon. Bank SMS imports keep ambiguous messages in review."
   ]
 }

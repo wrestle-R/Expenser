@@ -1,6 +1,6 @@
 "use client";
 
-import { fetchTransactionHistory } from "@/lib/fetch-transactions.js";
+import { fetchRecentTransactions } from "@/lib/fetch-transactions.js";
 
 import { ScheduledReminders } from "@/components/workflows/scheduled-reminders";
 import React, { useCallback, useEffect, useState } from "react";
@@ -60,7 +60,7 @@ export default function DashboardPage() {
   const [loadingTxns, setLoadingTxns] = useState(true);
 
   const fetchTransactions = useCallback(async () => {
-    try { setTransactions((await fetchTransactionHistory<Transaction>()).transactions); }
+    try { setTransactions(await fetchRecentTransactions<Transaction>(5)); }
     catch (error) { console.error("[Dashboard] Error fetching transactions:", error); }
     finally { setLoadingTxns(false); }
   }, []);
@@ -86,7 +86,7 @@ export default function DashboardPage() {
     (profile.paymentMethods.includes("cash") ? profile.balances.cash : 0) +
     (profile.paymentMethods.includes("splitwise") ? profile.balances.splitwise : 0);
 
-  const recentTransactions = transactions.slice(0, 5);
+  const recentTransactions = transactions;
 
   const numberClassName = cn(
     "transition-all duration-200",

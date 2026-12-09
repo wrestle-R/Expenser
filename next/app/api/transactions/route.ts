@@ -325,9 +325,9 @@ export async function GET(req: Request) {
     }
     const userId = authUser.userId;
 
+    const params = new URL(req.url).searchParams;
     let page, range;
     try {
-      const params = new URL(req.url).searchParams;
       page = parseTransactionPage(params);
       range = parseTransactionRange(params);
     }
@@ -343,10 +343,23 @@ export async function GET(req: Request) {
         ${page ? db`limit ${page.limit + 1}` : db``}
       `;
       const visible = page ? metadata.slice(0, page.limit) : metadata;
-      const transactions = (await hydrate(db, key, "transactions", userId, visible)).map(mapTransactionRow);
+      const rows = await hydrate(db, key, "transactions", userId, visible);
+      const transactions = rows.map(mapTransactionRow);
+      let linkedExpenses;
+      if (page && params.get("include") === "exchange") {
+        const visibleIds = new Set(rows.map((row) => row.id));
+        const missing = [...new Set(rows.flatMap(({ exchange_expense_id: id }) => id && !visibleIds.has(id) ? [id] : []))];
+        if (missing.length) {
+          const linked = await db<TransactionRow[]>`
+            select * from transactions where user_id = ${userId} and deleted_at is null and id = any(${missing}::uuid[])
+          `;
+          linkedExpenses = (await hydrate(db, key, "transactions", userId, linked)).map(mapTransactionRow);
+        } else linkedExpenses = [];
+      }
       return NextResponse.json(page ? {
         transactions,
         nextCursor: metadata.length > page.limit ? transactionPageCursor(visible[visible.length - 1]) : null,
+        ...(linkedExpenses ? { linkedExpenses } : {}),
       } : { transactions });
     });
   } catch (error) {

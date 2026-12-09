@@ -93,10 +93,11 @@ internal class Ledger(val activity: MainActivity, val owner: String) {
     val profile get() = data.get(owner, "profile", PROFILE_ID) ?: JSONObject()
     private data class TransactionSnapshot(val revision: Long, val rows: List<JSONObject>)
     @Volatile private var transactionSnapshot: TransactionSnapshot? = null
+    fun cachedTransactions(revision: Long): List<JSONObject>? = transactionSnapshot?.takeIf { it.revision == revision }?.rows
     val transactions: List<JSONObject>
         get() {
             val currentRevision = data.revision.value
-            transactionSnapshot?.takeIf { it.revision == currentRevision }?.let { return it.rows }
+            cachedTransactions(currentRevision)?.let { return it }
             val rows = data.list(owner, "transactions").sortedByDescending { it.text("date") }
             if (data.revision.value == currentRevision) transactionSnapshot = TransactionSnapshot(currentRevision, rows)
             return rows
@@ -154,7 +155,7 @@ internal class Ledger(val activity: MainActivity, val owner: String) {
 @Composable
 internal fun rememberLedgerTransactions(ledger: Ledger, revision: Long, enabled: Boolean = true): List<JSONObject>? =
     key(ledger, enabled) {
-        produceState<List<JSONObject>?>(null, revision) {
+        produceState(if (enabled) ledger.cachedTransactions(revision) else null, revision) {
             if (enabled) value = withContext(Dispatchers.IO) { ledger.transactions }
         }.value
     }

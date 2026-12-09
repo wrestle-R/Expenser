@@ -62,9 +62,10 @@ internal fun Ledger.balance(method: String, rows: List<JSONObject>): Double {
 
 @Composable
 internal fun HomePage(ledger: Ledger, revision: Long, go: (String) -> Unit, log: (JSONObject) -> Unit) {
-    val rows = remember(revision, ledger) { ledger.transactions }
+    val snapshot = rememberLedgerTransactions(ledger, revision)
+    val rows = snapshot.orEmpty()
     val workflows = remember(revision, ledger) { ledger.data.list(ledger.owner, "workflows") }
-    val balances = remember(revision, ledger) { ledger.methods.associateWith { ledger.balance(it, rows) } }
+    val balances = remember(revision, ledger, rows) { ledger.methods.associateWith { ledger.balance(it, rows) } }
     val hidden = ledger.setting("privacy").optBoolean("hidden")
     val online = onlineStatus()
     val colors = appColors
@@ -73,6 +74,10 @@ internal fun HomePage(ledger: Ledger, revision: Long, go: (String) -> Unit, log:
             PrivacyAction(ledger, hidden)
             StatusDot(if (online) colors.success else colors.muted, 6)
             AppText(if (online) "Online" else "Offline", 12, colors.muted)
+        }
+        if (snapshot == null) {
+            LinearProgressIndicator(Modifier.fillMaxWidth())
+            return@Column
         }
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())
             .padding(horizontal = 20.dp).padding(top = 4.dp, bottom = 28.dp)) {
@@ -250,7 +255,8 @@ private fun ScheduledReminders(ledger: Ledger, revision: Long) {
 
 @Composable
 internal fun TransactionPage(ledger: Ledger, revision: Long, reviewFilter: Boolean, edit: (JSONObject) -> Unit, onAdd: () -> Unit) {
-    val rows = remember(revision, ledger) { ledger.transactions }
+    val snapshot = rememberLedgerTransactions(ledger, revision)
+    val rows = snapshot.orEmpty()
     val hidden = ledger.setting("privacy").optBoolean("hidden")
     val online = onlineStatus()
     val colors = appColors
@@ -271,10 +277,16 @@ internal fun TransactionPage(ledger: Ledger, revision: Long, reviewFilter: Boole
         if (reviewFilter) pending.firstOrNull()?.let(edit)
     }
     Column(Modifier.fillMaxSize()) {
-        AppHeader("Transactions", (if (query.isBlank()) "" else "${filtered.size} matches · ") + "${rows.size} total transactions") {
+        val subtitle = if (snapshot == null) "Loading transactions" else
+            (if (query.isBlank()) "" else "${filtered.size} matches · ") + "${rows.size} total transactions"
+        AppHeader("Transactions", subtitle) {
             AppIconButton("refresh-outline", "Refresh transactions", { SyncWorker.enqueue(ledger.app) })
             PrivacyAction(ledger, hidden)
             AppButton("Add", onAdd, icon = "add")
+        }
+        if (snapshot == null) {
+            LinearProgressIndicator(Modifier.fillMaxWidth())
+            return@Column
         }
         AppInput(query, { query = it; limit = 40 }, "Search description, category or amount",
             Modifier.padding(horizontal = 16.dp).padding(bottom = 12.dp), label = "Search transactions",

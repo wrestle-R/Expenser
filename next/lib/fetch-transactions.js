@@ -1,27 +1,34 @@
-export async function fetchRecentTransactions(limit, fetcher = fetch) {
-  const response = await fetcher(`/api/transactions?limit=${limit}`, { signal: AbortSignal.timeout(10000) });
+export async function fetchTransactionPage({ limit = 250, cursor, range, signal } = {}, fetcher = fetch) {
+  const params = new URLSearchParams({ limit: String(limit) });
+  if (cursor) params.set('cursor', cursor);
+  if (range) {
+    params.set('from', range.from);
+    params.set('before', range.before);
+  }
+  const timeout = AbortSignal.timeout(10000);
+  const response = await fetcher(`/api/transactions?${params}`, {
+    signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+  });
   const data = await response.json();
   if (!response.ok) throw new Error(data?.error || 'Could not load transactions');
   if (!Array.isArray(data.transactions)) throw new Error('Invalid transaction history response');
-  return data.transactions;
+  return { transactions: data.transactions, nextCursor: data.nextCursor ?? null };
 }
 
-export async function fetchTransactionHistory(fetcher = fetch) {
-  const rows = new Map(), cursors = new Set();
+export async function fetchRecentTransactions(limit, fetcher = fetch) {
+  return (await fetchTransactionPage({ limit }, fetcher)).transactions;
+}
+
+export async function fetchTransactionHistory(fetcher = fetch, options = {}) {
+  const rows = new Map();
+  const cursors = new Set();
   let cursor = null;
   do {
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 10000);
-    try {
-      const response = await fetcher(`/api/transactions?limit=250${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`, { signal: controller.signal });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data?.error || 'Could not load transactions');
-      if (!Array.isArray(data.transactions)) throw new Error('Invalid transaction history response');
-      for (const row of data.transactions) rows.set(row._id, row);
-      cursor = data.nextCursor ?? null;
-      if (cursor && cursors.has(cursor)) throw new Error('The server repeated a history page. Please retry.');
-      if (cursor) cursors.add(cursor);
-    } finally { clearTimeout(timeout); }
+    const page = await fetchTransactionPage({ ...options, cursor }, fetcher);
+    for (const row of page.transactions) rows.set(row._id, row);
+    cursor = page.nextCursor;
+    if (cursor && cursors.has(cursor)) throw new Error('The server repeated a history page. Please retry.');
+    if (cursor) cursors.add(cursor);
   } while (cursor);
   return { transactions: [...rows.values()] };
 }

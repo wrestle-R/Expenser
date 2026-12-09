@@ -41,6 +41,9 @@ internal data class Edit(
 
 internal class LocalData(context: Context) : SQLiteOpenHelper(context, "expenser.db", null, 2) {
     val revision = MutableStateFlow(0L)
+    init {
+        setWriteAheadLoggingEnabled(true)
+    }
     private val key: SecretKey by lazy {
         val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
         (store.getKey("expenser-local-v1", null) as? SecretKey)
@@ -300,7 +303,7 @@ internal class LocalData(context: Context) : SQLiteOpenHelper(context, "expenser
     @Synchronized
     private fun transactionIfChanged(action: (SQLiteDatabase) -> Boolean) {
         val db = writableDatabase
-        db.beginTransaction()
+        db.beginTransactionNonExclusive()
         val changed: Boolean
         try {
             changed = action(db)

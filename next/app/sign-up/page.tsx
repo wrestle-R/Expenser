@@ -131,9 +131,7 @@ export default function SignUpPage() {
         <form onSubmit={handleSubmit}>
           <FieldGroup>
           <div className="flex flex-col gap-2 text-center">
-            <div className="mx-auto flex size-12 items-center justify-center rounded-xl bg-primary text-primary-foreground">
-              <LogoIcon className="size-6" />
-            </div>
+            <LogoIcon className="mx-auto mb-2 size-9" />
             <h1 className="text-3xl font-semibold tracking-tight">Create account</h1>
             <p className="text-sm text-muted-foreground">
               Start fresh with email and password.

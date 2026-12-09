@@ -69,20 +69,30 @@ export function getExpenseOffsetSummary(
   };
 }
 
-export function getOffsettableExpenses(transactions: ExchangeAwareTransaction[]) {
+export function getOffsettableExpenses(
+  transactions: ExchangeAwareTransaction[],
+  { includeExpenseId, excludeExchangeId }: { includeExpenseId?: string; excludeExchangeId?: string } = {},
+) {
+  const exchangeByExpenseId = new Map<string, number>();
+  for (const transaction of transactions) {
+    if (transaction._id === excludeExchangeId || !isExchangeTransaction(transaction) || !transaction.exchangeExpenseId) continue;
+    const expenseId = transaction.exchangeExpenseId;
+    exchangeByExpenseId.set(expenseId, (exchangeByExpenseId.get(expenseId) ?? 0) + Number(transaction.amount));
+  }
   return transactions
     .filter((transaction) => transaction.type === "expense")
     .map((transaction) => {
-      const summary = getExpenseOffsetSummary(transactions, transaction._id);
+      const baseAmount = getExpenseBaseAmount(transaction);
+      const appliedExchangeAmount = exchangeByExpenseId.get(transaction._id) ?? 0;
 
       return {
         transaction,
-        remainingAmount: summary?.remainingAmount ?? 0,
-        baseAmount: summary?.baseAmount ?? 0,
-        appliedExchangeAmount: summary?.appliedExchangeAmount ?? 0,
+        remainingAmount: Math.max(0, baseAmount - appliedExchangeAmount),
+        baseAmount,
+        appliedExchangeAmount,
       };
     })
-    .filter((item) => item.remainingAmount > 0)
+    .filter((item) => item.remainingAmount > 0 || item.transaction._id === includeExpenseId)
     .sort(
       (left, right) =>
         new Date(right.transaction.date ?? 0).getTime() -

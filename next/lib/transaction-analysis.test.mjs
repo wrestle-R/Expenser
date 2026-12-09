@@ -11,7 +11,7 @@ const source = readFileSync(new URL("./transaction-analysis.ts", import.meta.url
 runInNewContext(ts.transpileModule(source, {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
 }).outputText, { exports, require });
-const { getExpenseMonthOptions, getNetExpenseAnalysis, getNetExpenseByCategory } = exports;
+const { getExpenseMonthOptions, getNetExpenseAnalysis, getNetExpenseByCategory, getOffsettableExpenses } = exports;
 
 test("ignored expenses stay out of net spending, its breakdown, and month filters", () => {
   const rows = [
@@ -26,4 +26,17 @@ test("ignored expenses stay out of net spending, its breakdown, and month filter
   assert.equal(analysis.breakdown[0].amount, 350);
   assert.equal(JSON.stringify(getNetExpenseByCategory(rows)), JSON.stringify([{ category: "Food", amount: 350 }]));
   assert.equal(getExpenseMonthOptions(rows).join(","), "2026-11");
+});
+
+test("offset choices respect splits, other refunds and the currently edited link", () => {
+  const rows = [
+    { _id: "meal", type: "expense", amount: 500, splitAmount: 100, category: "Food", date: "2026-11-15" },
+    { _id: "cab", type: "expense", amount: 80, category: "Transport", date: "2026-11-16" },
+    { _id: "earlier", type: "income", amount: 100, category: "Exchange", exchangeExpenseId: "meal" },
+    { _id: "editing", type: "income", amount: 300, category: "Exchange", exchangeExpenseId: "meal" },
+  ];
+
+  assert.equal(getOffsettableExpenses(rows).map(({ transaction }) => transaction._id).join(","), "cab");
+  assert.equal(getOffsettableExpenses(rows, { excludeExchangeId: "editing" })[1].remainingAmount, 300);
+  assert.equal(getOffsettableExpenses(rows, { includeExpenseId: "meal" })[1].remainingAmount, 0);
 });

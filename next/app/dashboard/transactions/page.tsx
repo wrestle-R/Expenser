@@ -2,7 +2,7 @@
 
 import { fetchTransactionHistory } from "@/lib/fetch-transactions.js";
 
-import React, { useEffect, useState, useCallback } from "react";
+import React, { useEffect, useState, useCallback, useMemo } from "react";
 import { useUserContext } from "@/context/UserContext";
 import { useStealthMode } from "@/context/StealthContext";
 import { useSearchParams } from "next/navigation";
@@ -215,38 +215,23 @@ export default function TransactionsPage() {
   ).filter(
     (category) => !isPendingReviewEdit || category.id !== "exchange"
   );
-  const transactionMap = new Map(transactions.map((transaction) => [transaction._id, transaction]));
-  const exchangeExpenseOptions = getOffsettableExpenses(transactions);
-  const editExchangeExpenseOptions = transactions
-    .filter((transaction) => transaction.type === "expense")
-    .map((transaction) => {
-      const summary = getExpenseOffsetSummary(
-        transactions,
-        transaction._id,
-        isExchangeTransaction({
-          type: editType,
-          category: editCategory === "other" && editCustomCategory
-            ? editCustomCategory
-            : editCategory,
-        })
-          ? editingTransaction?._id
-          : undefined
-      );
-
-      return {
-        transaction,
-        remainingAmount: summary?.remainingAmount ?? 0,
-      };
-    })
-    .filter(
-      (item) =>
-        item.transaction._id === editExchangeExpenseId || item.remainingAmount > 0
-    )
-    .sort(
-      (left, right) =>
-        new Date(right.transaction.date).getTime() -
-        new Date(left.transaction.date).getTime()
-    );
+  const transactionMap = useMemo(
+    () => new Map(transactions.map((transaction) => [transaction._id, transaction])),
+    [transactions],
+  );
+  const showExchangeOptions = dialogOpen && newType === "income" && newCategory === "exchange";
+  const showEditExchangeOptions = editDialogOpen && editType === "income" && editCategory === "exchange";
+  const exchangeExpenseOptions = useMemo(
+    () => showExchangeOptions ? getOffsettableExpenses(transactions) : [],
+    [transactions, showExchangeOptions],
+  );
+  const editExchangeExpenseOptions = useMemo(
+    () => showEditExchangeOptions ? getOffsettableExpenses(transactions, {
+      includeExpenseId: editExchangeExpenseId,
+      excludeExchangeId: editingTransaction?._id,
+    }) : [],
+    [transactions, showEditExchangeOptions, editExchangeExpenseId, editingTransaction?._id],
+  );
 
   const fetchTransactions = useCallback(async () => {
     try {

@@ -81,7 +81,10 @@ internal fun EntryPage(ledger: Ledger, revision: Long, workflow: Boolean, origin
     var at by rememberSaveable { mutableStateOf(schedule?.text("time")?.ifBlank { null } ?: "10:00") }
     var zone by rememberSaveable { mutableStateOf(schedule?.text("timeZone")?.ifBlank { null } ?: ZoneId.systemDefault().id) }
     var error by rememberSaveable { mutableStateOf("") }
-    val rows = remember(ledger, revision) { ledger.transactions }
+    val exchangeVisible = !limited && !workflow && type == "income" && category.equals("Exchange", true)
+    val rows = remember(ledger, revision, exchangeVisible) {
+        if (exchangeVisible) ledger.transactions else emptyList()
+    }
     val remainingExpenses = remember(rows, original) {
         val offsets = rows.filter { it.text("exchangeExpenseId").isNotBlank() && it.text("_id") != original?.text("_id") }
             .groupBy { it.text("exchangeExpenseId") }.mapValues { (_, entries) -> entries.sumOf { it.number("amount") } }
@@ -98,7 +101,6 @@ internal fun EntryPage(ledger: Ledger, revision: Long, workflow: Boolean, origin
                 "${index + 1}. ${expense.label()} · ${expense.day() ?: ""} · ${money(remainingExpenses.getValue(id))} left" to id
             }.toMap()
     }
-    val exchangeVisible = !limited && !workflow && type == "income" && category.equals("Exchange", true)
     val table = if (workflow) "workflows" else "transactions"
     val save: () -> Unit = {
         val total = amount.trim().toDoubleOrNull()

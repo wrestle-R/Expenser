@@ -37,12 +37,21 @@ internal fun importLegacyStorage(app: ExpenserApp) {
             }
             else -> emptyList()
         }
-        val session = objectAt(sessionKey) ?: return
+        val profile = objectAt("@expenser_profile")
+        val oldImport = app.getSharedPreferences("expenser_bank_notifications", Context.MODE_PRIVATE)
+        val session = objectAt(sessionKey)
+        if (session == null) {
+            if (profile?.text("userId").isNullOrBlank() && oldImport.getString("bank_import_owner", null).isNullOrBlank()) {
+                val local = listOf("transactions", "workflows").associateWith { bucket ->
+                    arrayAt("@expenser_$bucket").filter { it.text("userId").isBlank() && it.text("deletedAt").isBlank() }
+                }
+                app.data.importLegacyDevice(local, read("@expenser_theme"), read("@expenser_stealth_mode") == "true")
+            }
+            return
+        }
         val owner = session.optJSONObject("user")?.text("id")?.ifBlank { null } ?: return
         if (session.text("access_token").isBlank() || session.text("refresh_token").isBlank()) return
 
-        val profile = objectAt("@expenser_profile")
-        val oldImport = app.getSharedPreferences("expenser_bank_notifications", Context.MODE_PRIVATE)
         val settings = listOf(
             json("_id" to "imports", "enabled" to (oldImport.getString("bank_import_owner", null) == owner &&
                 oldImport.getBoolean("import_enabled", true))),

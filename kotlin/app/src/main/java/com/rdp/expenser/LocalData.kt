@@ -188,6 +188,29 @@ internal class LocalData(context: Context) : SQLiteOpenHelper(context, "expenser
             write(db, "app", "settings", "lite-migrated", JSONObject())
         }
 
+    fun importLegacyDevice(records: Map<String, List<JSONObject>>, theme: String?, hidden: Boolean) =
+        transactionIfChanged { db ->
+            if (get(DEVICE_OWNER, "settings", "lite-local-migrated") != null || records.values.all { it.isEmpty() }) {
+                return@transactionIfChanged false
+            }
+            for ((bucket, rows) in records) {
+                for (row in rows) {
+                    val id = row.text("_id")
+                    if (id.isNotBlank() && get(DEVICE_OWNER, bucket, id) == null) write(db, DEVICE_OWNER, bucket, id, row)
+                }
+            }
+            val defaults = mapOf(
+                "start" to json("local" to true),
+                "theme" to json("mode" to theme?.titleCase()),
+                "privacy" to json("hidden" to hidden),
+            )
+            for ((key, value) in defaults) {
+                if (get(DEVICE_OWNER, "settings", key) == null) write(db, DEVICE_OWNER, "settings", key, value)
+            }
+            write(db, DEVICE_OWNER, "settings", "lite-local-migrated", JSONObject())
+            true
+        }
+
     fun edits(owner: String): List<Edit> = readableDatabase.query(
         "edits", arrayOf("seq", "bucket", "id", "verb", "payload"), "owner=?",
         arrayOf(owner), null, null, "seq"

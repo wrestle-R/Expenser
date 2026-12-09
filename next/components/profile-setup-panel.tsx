@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { isIgnoredCategory } from "@/lib/transaction-category.js";
 import { useShortcuts, type ShortcutAction } from "@/context/ShortcutContext";
 
 type Category = {
@@ -34,15 +35,21 @@ export function ProfileSetupPanel() {
   const [categoryColor, setCategoryColor] = useState("#6b7280");
   const [loading, setLoading] = useState(true);
   const [savingCategory, setSavingCategory] = useState(false);
+  const [categoryError, setCategoryError] = useState("");
 
   const loadCategories = useCallback(async () => {
     setLoading(true);
+    setCategoryError("");
     try {
       const res = await fetch("/api/categories");
       if (res.ok) {
         const data = await res.json();
         setCategories(data.categories ?? []);
+      } else {
+        setCategoryError("Could not load categories.");
       }
+    } catch {
+      setCategoryError("Could not load categories.");
     } finally {
       setLoading(false);
     }
@@ -65,6 +72,7 @@ export function ProfileSetupPanel() {
     }
 
     setSavingCategory(true);
+    setCategoryError("");
     try {
       const res = await fetch("/api/categories", {
         method: "POST",
@@ -83,14 +91,22 @@ export function ProfileSetupPanel() {
 
       setCategoryName("");
       await loadCategories();
+    } catch (error) {
+      setCategoryError(error instanceof Error ? error.message : "Could not save the category.");
     } finally {
       setSavingCategory(false);
     }
   };
 
   const deleteCategory = async (id: string) => {
-    await fetch(`/api/categories?id=${id}`, { method: "DELETE" });
-    await loadCategories();
+    setCategoryError("");
+    try {
+      const response = await fetch(`/api/categories?id=${encodeURIComponent(id)}`, { method: "DELETE" });
+      if (!response.ok) throw new Error("Could not remove the category.");
+      setCategories((current) => current.filter((category) => category._id !== id));
+    } catch {
+      setCategoryError("Could not remove the category.");
+    }
   };
 
   return (
@@ -145,6 +161,7 @@ export function ProfileSetupPanel() {
           <p className="text-sm text-muted-foreground">
             These sync to Android and web.
           </p>
+          {categoryError && <p role="alert" className="mt-2 text-sm text-destructive">{categoryError}</p>}
         </div>
         <div className="mb-5 grid gap-3 md:grid-cols-[160px_1fr_120px_auto]">
           <select
@@ -179,9 +196,10 @@ export function ProfileSetupPanel() {
                   <button
                     key={category._id}
                     type="button"
+                    disabled={isIgnoredCategory(category.name)}
                     onClick={() => deleteCategory(category._id)}
                     className="rounded-full border px-3 py-1 text-sm"
-                    title="Click to delete"
+                    title={isIgnoredCategory(category.name) ? "Excluded from analysis" : "Click to delete"}
                   >
                     <span
                       className="mr-2 inline-block size-2 rounded-full"

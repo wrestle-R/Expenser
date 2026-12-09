@@ -577,7 +577,7 @@ internal fun CategoryPage(ledger: Ledger, revision: Long) {
                         .getOrDefault(MaterialTheme.colorScheme.outline)
                     Box(Modifier.size(10.dp).background(tint, CircleShape))
                     Text(label, Modifier.weight(1f))
-                    if (row != null) TextButton(onClick = { remove = row }) { Text("Remove") }
+                    if (row != null && label != IGNORED_CATEGORY) TextButton(onClick = { remove = row }) { Text("Remove") }
                 }
             }
         }

@@ -48,8 +48,9 @@ import java.util.Locale
 
 private val supportedTabs = listOf("Home", "Transactions", "Workflows", "Analysis", "Profile")
 internal val paymentMethods = listOf("bank", "cash", "splitwise")
-private val defaultCategories = mapOf("expense" to listOf("Food", "Transport", "Shopping", "Other"),
-    "income" to listOf("Salary", "Gift", "Exchange", "Other"))
+internal const val IGNORED_CATEGORY = "[ignore]"
+private val defaultCategories = mapOf("expense" to listOf("Food", "Transport", "Shopping", "Other", IGNORED_CATEGORY),
+    "income" to listOf("Salary", "Gift", "Exchange", "Other", IGNORED_CATEGORY))
 
 internal fun paymentName(method: String) = when(method) {
     "bank" -> "Bank (UPI)"
@@ -90,7 +91,7 @@ internal class Ledger(val activity: MainActivity, val owner: String) {
     val methods get() = profile.optJSONArray("paymentMethods").strings().ifEmpty { paymentMethods }
     fun categories(type: String) =
         ((defaultCategories[type] ?: emptyList()) + data.list(owner, "categories")
-            .filter { it.text("type") == type }.map { it.text("name") }).distinct()
+            .filter { it.text("type") == type }.map { it.text("name") }).distinctBy { it.lowercase() }
     fun setting(key: String) = data.get(owner, "settings", key) ?: JSONObject()
     fun setting(key: String, value: JSONObject) {
         data.put(owner, "settings", key, value)

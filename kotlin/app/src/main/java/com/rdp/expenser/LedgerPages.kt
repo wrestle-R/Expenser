@@ -433,7 +433,11 @@ private fun WorkflowTag(label: String, ink: Color, background: Color, icon: Stri
 
 @Composable
 internal fun AnalysisPage(ledger: Ledger, revision: Long) {
-    val rows = remember(revision, ledger) { ledger.transactions.filter { it.text("deletedAt").isBlank() } }
+    val rows = remember(revision, ledger) {
+        ledger.transactions.filter {
+            it.text("deletedAt").isBlank() && !it.text("category").trim().equals(IGNORED_CATEGORY, ignoreCase = true)
+        }
+    }
     val hidden = ledger.setting("privacy").optBoolean("hidden")
     val colors = appColors
     val month = YearMonth.now()

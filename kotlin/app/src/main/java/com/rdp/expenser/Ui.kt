@@ -3,7 +3,6 @@
 package com.rdp.expenser
 
 import android.Manifest
-import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import android.content.Intent
@@ -202,14 +201,25 @@ internal fun ExpenserRoot(activity: MainActivity, incoming: Intent?, clear: () -
         page = tab
     }
 
-    val smsPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    DisposableEffect(activity, owner) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME && owner != DEVICE_OWNER) app.catchUpSms()
+        }
+        activity.lifecycle.addObserver(observer)
+        onDispose { activity.lifecycle.removeObserver(observer) }
+    }
+    val smsPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { app.catchUpSms() }
     LaunchedEffect(owner) {
         if (owner != DEVICE_OWNER) {
             if (page in listOf("Sign in", "Create account")) selectTab("Home")
-            if (smsEnabled(app, owner) && activity.checkSelfPermission(Manifest.permission.RECEIVE_SMS) != PackageManager.PERMISSION_GRANTED &&
-                data.get(owner, "settings", "sms-permission-requested") == null) {
-                data.put(owner, "settings", "sms-permission-requested", json("requested" to true))
-                smsPermission.launch(Manifest.permission.RECEIVE_SMS)
+            val permissionKey = when {
+                !app.allowed(Manifest.permission.RECEIVE_SMS) -> "sms-permission-requested"
+                !app.allowed(Manifest.permission.READ_SMS) -> "sms-inbox-requested"
+                else -> null
+            }
+            if (permissionKey != null && smsEnabled(app, owner) && data.get(owner, "settings", permissionKey) == null) {
+                data.put(owner, "settings", permissionKey, json("requested" to true))
+                smsPermission.launch(arrayOf(Manifest.permission.RECEIVE_SMS, Manifest.permission.READ_SMS))
             }
             SyncWorker.enqueue(activity)
         }

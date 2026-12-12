@@ -2,9 +2,11 @@
   "API_URL": "https://expenser-rdp.vercel.app",
   "SUPABASE_URL": "https://gyecojxcdmjulwtfuuoz.supabase.co",
   "SUPABASE_PUBLISHABLE_KEY": "sb_publishable_lLSV2oTNjQVYnOBtwPE5lg_zcx-bmqv",
-  "version": "2.3.2",
-  "versionCode": 105,
+  "version": "2.3.3",
+  "versionCode": 106,
   "notes": [
-    "Restored automatic signing and publishing for Android updates."
+    "Bank SMS import now checks for missed messages when you reopen Expenser with inbox access.",
+    "Compact Union Bank payments appear faster and cashback promotions stay out of message review.",
+    "Choose 7, 30 or 90 days and see how many new bank messages a scan finds."
   ]
 }

@@ -6,7 +6,6 @@ import android.Manifest
 import android.appwidget.AppWidgetManager
 import android.content.ComponentName
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.os.Build
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -40,7 +39,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import java.time.Instant
 import androidx.compose.ui.unit.dp
-import androidx.core.content.ContextCompat
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -163,7 +161,7 @@ internal fun ProfilePage(ledger: Ledger, revision: Long, go: (String) -> Unit, i
                     }
                 }
             }
-            ProfileSmsCard(ledger, revision, go, feedback)
+            SmsControls(ledger, revision, go, feedback, detailed = false)
             ProfileLink("Add recent transactions widget", icon = "grid-outline") {
                 val manager = AppWidgetManager.getInstance(ledger.activity)
                 if (!manager.isRequestPinAppWidgetSupported ||
@@ -219,14 +217,17 @@ private fun ProfileLink(label: String, count: Int = 0, icon: String? = null, det
 }
 
 @Composable
-private fun ProfileSmsCard(ledger: Ledger, revision: Long, go: (String) -> Unit, feedback: (String) -> Unit) {
+private fun SmsControls(ledger: Ledger, revision: Long, go: (String) -> Unit, feedback: (String) -> Unit,
+    detailed: Boolean) {
     val colors = appColors
     val scope = rememberCoroutineScope()
     val enabled = remember(ledger, revision) { smsEnabled(ledger.app, ledger.owner) }
-    val reviews = remember(ledger, revision) { ledger.data.list(ledger.owner, "reviews").size }
-    val queued = remember(ledger, revision) { ledger.data.list(ledger.owner, "sms").count { !it.optBoolean("done") } }
-    val pending = remember(ledger, revision) { ledger.transactions.count { it.text("reviewStatus") == "needs_category" } }
+    val reviews = remember(ledger, revision) { ledger.data.reviewCount(ledger.owner) }
+    val queued = remember(ledger, revision) { ledger.data.pendingSms(ledger.owner) }
+    val pending = rememberLedgerTransactions(ledger, revision)?.count { it.text("reviewStatus") == "needs_category" } ?: 0
     var scanning by remember { mutableStateOf(false) }
+    var lookback by rememberSaveable { mutableStateOf("7 days") }
+    var result by rememberSaveable(ledger.owner) { mutableStateOf("") }
     var permissionRevision by remember { mutableIntStateOf(0) }
     DisposableEffect(ledger.activity) {
         val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
@@ -235,61 +236,133 @@ private fun ProfileSmsCard(ledger: Ledger, revision: Long, go: (String) -> Unit,
         ledger.activity.lifecycle.addObserver(observer)
         onDispose { ledger.activity.lifecycle.removeObserver(observer) }
     }
-    val listenerAllowed = remember(permissionRevision) {
+    val receives = remember(permissionRevision) { ledger.app.allowed(Manifest.permission.RECEIVE_SMS) }
+    val reads = remember(permissionRevision) { ledger.app.allowed(Manifest.permission.READ_SMS) }
+    val listener = remember(permissionRevision) {
         ledger.activity.getSystemService(android.app.NotificationManager::class.java).isNotificationListenerAccessGranted(
-            android.content.ComponentName(ledger.activity, SmsNotificationListener::class.java))
+            ComponentName(ledger.activity, SmsNotificationListener::class.java))
     }
-    val reminders = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { SyncWorker.enqueue(ledger.app) }
-    val incoming = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
-        if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(ledger.activity,
-                Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
-            reminders.launch(Manifest.permission.POST_NOTIFICATIONS)
-        }
-    }
+    val online = onlineStatus()
     fun scan() {
+        if (scanning) return
+        scanning = true
         scope.launch {
-            scanning = true
-            val result = runCatching { withContext(Dispatchers.IO) { importInbox(ledger.activity, 7) } }
+            val outcome = runCatching { withContext(Dispatchers.IO) {
+                importInbox(ledger.app, ledger.owner, lookback.substringBefore(' ').toInt())
+            } }
             scanning = false
-            feedback(result.fold({ "$it messages queued for checking" }, { "Could not scan SMS. Please try again." }))
+            result = outcome.fold({ it.summary() }, { "Couldn’t read the inbox. Check SMS access and try again." })
         }
     }
     val inbox = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
-        if (it) scan() else feedback("Allow SMS access to scan recent messages.")
+        permissionRevision++
+        if (it) scan() else feedback("Allow SMS access to check earlier messages.")
     }
-    AppCard(padding = PaddingValues(horizontal = 16.dp)) {
-        Row(Modifier.heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            AppText("Bank SMS import", 16, weight = FontWeight.Bold, modifier = Modifier.weight(1f))
+    val incoming = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        permissionRevision++
+        ledger.app.catchUpSms()
+    }
+    val reminders = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+        permissionRevision++
+        SyncWorker.enqueue(ledger.app)
+    }
+    fun requestAccess() = incoming.launch(arrayOf(Manifest.permission.RECEIVE_SMS, Manifest.permission.READ_SMS))
+
+    AppCard(padding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(Modifier.weight(1f)) {
+                AppText(if (detailed) "Automatic import" else "Bank SMS import", 17, weight = FontWeight.Bold)
+                val status = when {
+                    !ledger.cloud -> "Sign in to import messages"
+                    !enabled -> "Paused"
+                    queued > 0 && !online -> "$queued waiting for a connection"
+                    queued > 0 -> "$queued left to process"
+                    !receives && !listener -> "Incoming SMS access is off"
+                    !receives -> "Listening for SMS notifications"
+                    !reads -> "New messages only"
+                    else -> "Live · Checks missed SMS on open"
+                }
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.padding(top = 4.dp)) {
+                    StatusDot(when {
+                        !enabled -> colors.muted
+                        !online || (!receives && !listener) -> colors.warning
+                        else -> colors.success
+                    }, 7)
+                    AppText(status, 12, colors.muted)
+                }
+            }
             AppSwitch("SMS import", enabled, ledger.cloud) {
                 setSmsEnabled(ledger.app, ledger.owner, it)
-                if (it) incoming.launch(Manifest.permission.RECEIVE_SMS)
+                if (it) requestAccess()
             }
         }
-        if (!listenerAllowed) AppText("Notification access is off.", 13, colors.muted)
-        if (queued > 0) AppText("$queued waiting", 13, colors.muted)
-        Box(Modifier.fillMaxWidth().heightIn(min = 44.dp).clickable(enabled && !scanning, role = Role.Button) {
-            if (ContextCompat.checkSelfPermission(ledger.activity, Manifest.permission.READ_SMS) == PackageManager.PERMISSION_GRANTED) scan()
-            else inbox.launch(Manifest.permission.READ_SMS)
-        }, contentAlignment = Alignment.CenterStart) {
-            AppText(if (scanning) "Scanning…" else "Scan past 7 days",
-                color = colors.primary.copy(alpha = if (enabled) 1f else .5f), weight = FontWeight.SemiBold)
-        }
-        HorizontalDivider(color = colors.border)
-        ProfileLink("Review messages", reviews) { go("SMS review") }
-        if (pending > 0) {
-            HorizontalDivider(color = colors.border)
-            ProfileLink("Categorize transactions", pending) { go("Needs category") }
-        }
-        if (!listenerAllowed) {
-            HorizontalDivider(color = colors.border)
-            ProfileLink("Notification access") { ledger.activity.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }
-        }
         if (enabled) {
+            if (!receives || !reads) ProfileLink("Allow SMS access", icon = "mail-outline") { requestAccess() }
+            if (detailed) {
+                AppText("Matching bank messages may be sent to Expenser for parsing. Transactions save when you’re online.",
+                    13, colors.muted, modifier = Modifier.padding(top = 10.dp, bottom = 6.dp))
+            } else {
+                Spacer(Modifier.height(12.dp))
+                ScanButton(lookback, scanning, result) { if (reads) scan() else inbox.launch(Manifest.permission.READ_SMS) }
+                Spacer(Modifier.height(8.dp))
+            }
+        }
+        if (!detailed) {
             HorizontalDivider(color = colors.border)
-            ProfileLink("SMS permissions and history") { go("Bank SMS import") }
+            ProfileLink("Review messages", reviews, "chatbubble-ellipses-outline") { go("SMS review") }
+            if (pending > 0) ProfileLink("Categorize transactions", pending, "pricetag-outline") { go("Needs category") }
+            if (ledger.cloud) ProfileLink("SMS permissions and history", icon = "settings-outline") { go("Bank SMS import") }
         }
     }
+    if (!detailed) return
+    if (enabled) {
+        AppCard {
+            AppText("Check your inbox", 16, weight = FontWeight.Bold)
+            AppText("Messages you’ve already imported are skipped.", 13, colors.muted, modifier = Modifier.padding(top = 4.dp))
+            Row(Modifier.fillMaxWidth().padding(vertical = 14.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                for (period in listOf("7 days", "30 days", "90 days")) {
+                    val active = lookback == period
+                    AppButton(period, { lookback = period; result = "" }, Modifier.weight(1f).semantics { selected = active },
+                        size = 13, horizontal = 4, radius = 10, enabled = !scanning,
+                        tint = if (active) colors.primary else colors.secondary,
+                        foreground = if (active) colors.foreground else colors.text)
+                }
+            }
+            ScanButton(lookback, scanning, result) { if (reads) scan() else inbox.launch(Manifest.permission.READ_SMS) }
+        }
+    }
+    AppCard(padding = PaddingValues(horizontal = 16.dp, vertical = 6.dp)) {
+        ProfileLink("Review messages", reviews, "chatbubble-ellipses-outline",
+            if (reviews == 0) "Nothing needs review" else "Check uncertain payments") { go("SMS review") }
+        if (pending > 0) {
+            HorizontalDivider(color = colors.border)
+            ProfileLink("Categorize transactions", pending, "pricetag-outline") { go("Needs category") }
+        }
+    }
+    if (enabled) {
+        AppCard(padding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)) {
+            ProfileLink("SMS notification access", icon = "phone-portrait-outline",
+                detail = if (listener) "Allowed" else "Optional backup for incoming SMS") {
+                ledger.activity.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+            }
+            if (Build.VERSION.SDK_INT >= 33) {
+                HorizontalDivider(color = colors.border)
+                val granted = remember(permissionRevision) { ledger.app.allowed(Manifest.permission.POST_NOTIFICATIONS) }
+                ProfileLink("Category reminders", icon = "pricetag-outline", detail = if (granted) "Allowed" else "Off") {
+                    reminders.launch(Manifest.permission.POST_NOTIFICATIONS)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ScanButton(period: String, scanning: Boolean, result: String, scan: () -> Unit) {
+    AppButton(if (scanning) "Checking inbox…" else "Scan past $period", scan, Modifier.fillMaxWidth(),
+        icon = "refresh-outline", enabled = !scanning, vertical = 13)
+    if (scanning) LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 8.dp))
+    else if (result.isNotBlank()) AppText(result, 13, appColors.muted, modifier = Modifier.padding(top = 8.dp))
 }
 
 @Composable
@@ -324,88 +397,7 @@ internal fun SettingsLink(label: String, go: (String) -> Unit, status: String = 
 
 @Composable
 internal fun SmsPage(ledger: Ledger, revision: Long, go: (String) -> Unit, feedback: (String) -> Unit) {
-    val scope = rememberCoroutineScope()
-    val enabled = remember(ledger, revision) { smsEnabled(ledger.app, ledger.owner) }
-    val data = remember(ledger, revision) { ledger.data.list(ledger.owner, "sms") }
-    val reviews = remember(ledger, revision) { ledger.data.list(ledger.owner, "reviews") }
-    var scanning by remember { mutableStateOf(false) }
-    var lookback by rememberSaveable { mutableStateOf("7 days") }
-    fun scan() {
-        scanning = true
-        scope.launch {
-            val result = runCatching { withContext(Dispatchers.IO) { importInbox(ledger.activity, lookback.substringBefore(' ').toInt()) } }
-            scanning = false
-            feedback(if (result.isSuccess) "Inbox scan complete. Saved messages will be processed when connected."
-                else "The inbox could not be read. Check SMS permission.")
-        }
-    }
-    var permissionRevision by remember { mutableIntStateOf(0) }
-    DisposableEffect(ledger.activity) {
-        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
-            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) permissionRevision++
-        }
-        ledger.activity.lifecycle.addObserver(observer)
-        onDispose { ledger.activity.lifecycle.removeObserver(observer) }
-    }
-    fun granted(permission: String) =
-        ContextCompat.checkSelfPermission(ledger.activity, permission) == PackageManager.PERMISSION_GRANTED
-    val smsAllowed = remember(permissionRevision) { granted(Manifest.permission.RECEIVE_SMS) }
-    val remindersAllowed = remember(permissionRevision) {
-        Build.VERSION.SDK_INT < 33 || granted(Manifest.permission.POST_NOTIFICATIONS)
-    }
-    val listenerAllowed = remember(permissionRevision) {
-        ledger.activity.getSystemService(android.app.NotificationManager::class.java).isNotificationListenerAccessGranted(
-            android.content.ComponentName(ledger.activity, SmsNotificationListener::class.java))
-    }
-    val receiver = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { permissionRevision++ }
-    val reader = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { allowed ->
-        if (allowed) scan() else feedback("Allow SMS access to scan your inbox.")
-    }
-    val notifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { permissionRevision++; SyncWorker.enqueue(ledger.activity) }
-    PageBody {
-        Panel {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically) {
-                Heading("Automatic import")
-                Switch(modifier = Modifier.semantics { contentDescription = "Automatic import" },
-                    checked = enabled, enabled = ledger.cloud, onCheckedChange = {
-                    setSmsEnabled(ledger.app, ledger.owner, it)
-                    if (it) receiver.launch(Manifest.permission.RECEIVE_SMS)
-                })
-            }
-            Muted(if (ledger.cloud) "Expenser sends matching bank messages for parsing and saves the resulting transactions."
-                else "Sign in to parse bank messages using the Expenser server.")
-            if (!ledger.cloud) TextButton(onClick = { go("Sign in") }) { Text("Sign in") }
-            if (enabled) {
-                SettingsLink("Incoming SMS", { receiver.launch(Manifest.permission.RECEIVE_SMS) },
-                    if (smsAllowed) "Allowed" else "Permission needed")
-                SettingsLink("SMS notification access", {
-                    ledger.activity.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
-                }, if (listenerAllowed) "Allowed" else "Optional fallback")
-                if (Build.VERSION.SDK_INT >= 33) SettingsLink("Category reminders",
-                    { notifications.launch(Manifest.permission.POST_NOTIFICATIONS) },
-                    if (remindersAllowed) "Allowed" else "Permission needed")
-            }
-        }
-        if (enabled) {
-            Panel {
-                Heading("Import an existing message")
-                OptionField("Inbox history", lookback, listOf("7 days", "30 days", "90 days")) { lookback = it }
-                Action(if (scanning) "Scanning inbox" else "Scan inbox", !scanning) {
-                    if (ContextCompat.checkSelfPermission(ledger.activity, Manifest.permission.READ_SMS) == PackageManager.PERMISSION_GRANTED) scan()
-                    else reader.launch(Manifest.permission.READ_SMS)
-                }
-                Muted("${data.count { !it.optBoolean("done") }} waiting to process")
-            }
-        }
-        Panel {
-            Heading("Manual review")
-            Muted("${reviews.size} messages")
-            SettingsLink("Review saved messages", { go("SMS review") })
-            val pending = remember(ledger, revision) { ledger.transactions.count { it.text("reviewStatus") == "needs_category" } }
-            if (pending > 0) SettingsLink("Categorize transactions ($pending)", { go("Needs category") })
-        }
-    }
+    PageBody { SmsControls(ledger, revision, go, feedback, detailed = true) }
 }
 
 @Composable
@@ -414,14 +406,19 @@ internal fun ReviewPage(ledger: Ledger, revision: Long, close: () -> Unit) {
     val colors = appColors
     var discard by remember { mutableStateOf<JSONObject?>(null) }
     var selected by rememberSaveable { mutableStateOf<String?>(null) }
-    val retryable = reviews.count { it.has("envelope") && it.text("sourceKey").isNotBlank() }
+    val timeFormat = remember { java.time.format.DateTimeFormatter.ofPattern("d MMM · h:mm a")
+        .withZone(java.time.ZoneId.systemDefault()) }
     Column {
         Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 16.dp, top = 12.dp, bottom = 12.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             AppIconButton("close", "Close notification review", close, 24)
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                AppText("Notification Review", 22, weight = FontWeight.Bold)
-                AppText("${reviews.size} to review · $retryable retryable", 12, colors.muted)
+                AppText("Message review", 22, weight = FontWeight.Bold)
+                AppText(when (reviews.size) {
+                    0 -> "All caught up"
+                    1 -> "1 message needs a decision"
+                    else -> "${reviews.size} messages need a decision"
+                }, 13, colors.muted)
             }
         }
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 32.dp),
@@ -440,31 +437,36 @@ internal fun ReviewPage(ledger: Ledger, revision: Long, close: () -> Unit) {
             items(reviews, key = { it.text("_id") }) { row ->
                 AppCard {
                     val id = row.text("_id")
-                    val retrying = ledger.data.get(ledger.owner, "sms", id)?.optBoolean("done") == false
+                    val retrying = ledger.data.get(ledger.owner, "sms_pending", id) != null
                     val sender = row.text("bankName").ifBlank { row.text("sender") }.ifBlank {
                         row.optJSONObject("envelope")?.text("sender").orEmpty().ifBlank { "Bank message" }
                     }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Box(Modifier.size(38.dp).background(colors.secondary, CircleShape), contentAlignment = Alignment.Center) {
+                            AppIcon("chatbubble-ellipses-outline", 20, colors.primary)
+                        }
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             AppText(sender, 16, weight = FontWeight.Bold)
-                            val kind = row.text("eventType").replace('_', ' ').ifBlank { "Needs review" }
-                            AppText("$kind · ${row.text("parser").ifBlank { "local" }}", 12, colors.muted)
+                            val time = runCatching { timeFormat.format(Instant.parse(row.text("capturedAt"))) }.getOrNull()
+                            if (time != null) AppText(time, 12, colors.muted)
                         }
                         if (!row.isNull("amount")) AppText(money(row.number("amount")), weight = FontWeight.Bold)
                     }
-                    AppText(row.text("summary").ifBlank { "Bank message" }, modifier = Modifier.padding(top = 12.dp))
+                    val summary = if (row.text("eventType").isBlank()) "Couldn’t confirm this payment" else row.text("summary")
+                    AppText(summary, 14, weight = FontWeight.SemiBold, modifier = Modifier.padding(top = 16.dp))
                     if (row.text("failureReason").isNotBlank()) AppText(row.text("failureReason"), 12, colors.warning,
                         modifier = Modifier.padding(top = 8.dp))
-                    if (row.text("message").isNotBlank()) AppText(row.text("message"), 12, colors.muted,
-                        lines = 3, modifier = Modifier.padding(top = 8.dp))
+                    if (row.text("message").isNotBlank()) AppText(row.text("message"), 14, colors.muted,
+                        modifier = Modifier.padding(top = 6.dp))
+                    HorizontalDivider(Modifier.padding(top = 16.dp), color = colors.border)
                     FlowRow(Modifier.padding(top = 14.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         AppButton("Add transaction", { selected = id }, horizontal = 12, enabled = !retrying)
-                        AppButton(if (retrying) "Waiting to retry" else "Retry", {
+                        if (row.has("envelope")) AppButton(if (retrying) "Queued" else "Retry", {
                             ledger.data.retryMessage(ledger.owner, id)
-                            SyncWorker.enqueue(ledger.app)
+                            SyncWorker.enqueueSms(ledger.app)
                         }, horizontal = 12, outlined = true,
-                            enabled = !retrying && row.has("envelope") && smsEnabled(ledger.app, ledger.owner))
+                            enabled = !retrying && smsEnabled(ledger.app, ledger.owner))
                         TextButton(onClick = { discard = row }, enabled = !retrying) {
                             AppText("Dismiss", color = colors.error, weight = FontWeight.SemiBold)
                         }
@@ -595,7 +597,7 @@ internal fun BalancePrompt(ledger: Ledger, revision: Long, visible: Boolean) {
     val online = onlineStatus()
     val colors = appColors
     val hidden = remember(ledger, revision) { ledger.setting("privacy").optBoolean("hidden") }
-    val queued = remember(ledger, revision) { ledger.data.list(ledger.owner, "sms").any { !it.optBoolean("done") } }
+    val queued = remember(ledger, revision) { ledger.data.pendingSms(ledger.owner) > 0 }
     val alerts = remember(ledger, revision) {
         ledger.data.list(ledger.owner, "alerts").filter { it.text("status") == "pending" }
             .sortedByDescending { it.text("createdAt") }

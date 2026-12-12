@@ -122,14 +122,75 @@ internal class LocalData(context: Context) : SQLiteOpenHelper(context, "expenser
         erase(it, owner, bucket, id)
     }
 
-    fun capture(owner: String, id: String, envelope: JSONObject) = transaction { db ->
-        if (get(owner, "sms", id) == null) write(db, owner, "sms", id, envelope.put("_id", id))
+    // Keep completed IDs in the original bucket. UI counts and workers only touch live envelopes.
+    fun pendingSms(owner: String) = count(owner, "sms_pending")
+    fun reviewCount(owner: String) = count(owner, "reviews")
+
+    private fun count(owner: String, bucket: String) = readableDatabase.rawQuery(
+        "SELECT count(*) FROM records WHERE owner=? AND bucket=?", arrayOf(owner, bucket)
+    ).use { it.moveToFirst(); it.getInt(0) }
+
+    fun prepareSms(owner: String) {
+        if (get(owner, "settings", "sms-queue-v2") != null) return
+        transactionIfChanged { db ->
+            if (get(owner, "settings", "sms-queue-v2") != null) return@transactionIfChanged false
+            for (row in list(owner, "sms")) {
+                if (row.optBoolean("done")) continue
+                val id = row.getString("_id")
+                write(db, owner, "sms_pending", id, row)
+                erase(db, owner, "sms", id)
+            }
+            for (row in list(owner, "reviews")) {
+                val id = row.getString("_id")
+                val text = row.text("message")
+                val envelope = row.optJSONObject("envelope")
+                if (FinancialSmsCandidateDetector.isCashbackAd(text)) {
+                    erase(db, owner, "reviews", id)
+                } else if (envelope != null && CompactBankSms.parse(text) != null) {
+                    write(db, owner, "sms_pending", id, envelope.put("_id", id))
+                }
+            }
+            write(db, owner, "settings", "sms-queue-v2", json("ready" to true))
+            true
+        }
     }
+
+    data class Captured(val added: Int, val retried: Int) {
+        val queued get() = added + retried
+    }
+
+    fun capture(owner: String, messages: List<JSONObject>, retryUnparsed: Boolean = false): Captured {
+        var count = 0
+        var retried = 0
+        transactionIfChanged { db ->
+            for (envelope in messages) {
+                val id = envelope.getString("_id")
+                val known = db.rawQuery(
+                    "SELECT bucket FROM records WHERE owner=? AND bucket IN ('sms','sms_pending') AND id=?",
+                    arrayOf(owner, id)
+                ).use { cursor -> buildSet { while (cursor.moveToNext()) add(cursor.getString(0)) } }
+                if ("sms_pending" in known) continue
+                if ("sms" in known) {
+                    // Never resurrect a completed, manually converted or dismissed message.
+                    if (!retryUnparsed) continue
+                    val review = get(owner, "reviews", id) ?: continue
+                    if (!review.has("envelope") || review.text("eventType").isNotBlank()) continue
+                    retried++
+                } else count++
+                write(db, owner, "sms_pending", id, envelope)
+            }
+            count + retried > 0
+        }
+        return Captured(count, retried)
+    }
+
+    @Volatile var smsRevision = 0L
+        private set
 
     fun finishSms(owner: String, id: String, review: JSONObject?, transaction: JSONObject?, notify: Boolean) =
         transaction { db ->
-            val old = get(owner, "sms", id) ?: return@transaction
-            if (old.optBoolean("done")) return@transaction
+            if (get(owner, "sms_pending", id) == null) return@transaction
+            erase(db, owner, "sms_pending", id)
             if (review != null) write(db, owner, "reviews", id, review.put("_id", id))
             else erase(db, owner, "reviews", id)
             if (transaction != null) {
@@ -137,6 +198,7 @@ internal class LocalData(context: Context) : SQLiteOpenHelper(context, "expenser
                 val current = get(owner, "transactions", transactionId)
                 if (!hasPendingEdit(db, owner, "transactions", transactionId)) {
                     write(db, owner, "transactions", transactionId, transaction)
+                    smsRevision++
                 }
                 if (notify && transaction.text("reviewStatus") == "needs_category" &&
                     current?.text("reviewStatus") != "active" &&
@@ -150,7 +212,7 @@ internal class LocalData(context: Context) : SQLiteOpenHelper(context, "expenser
     fun retryMessage(owner: String, id: String) = transaction { db ->
         val review = get(owner, "reviews", id) ?: return@transaction
         val message = review.optJSONObject("envelope") ?: return@transaction
-        write(db, owner, "sms", id, message)
+        write(db, owner, "sms_pending", id, message.put("_id", id))
     }
 
     fun markNotified(owner: String, id: String) = transaction { db ->
@@ -255,7 +317,9 @@ internal class LocalData(context: Context) : SQLiteOpenHelper(context, "expenser
         }
     }
 
-    fun replace(owner: String, bucket: String, rows: List<JSONObject>) = transactionIfChanged { db ->
+    fun replace(owner: String, bucket: String, rows: List<JSONObject>, beforePull: Long? = null) = transactionIfChanged { db ->
+        // A paged snapshot started before a live import can omit the new transaction.
+        if (beforePull != null && beforePull != smsRevision) return@transactionIfChanged false
         val localIds = db.query("edits", arrayOf("id"), "owner=? AND bucket=?", arrayOf(owner, bucket),
             null, null, null).use { cursor -> buildSet { while (cursor.moveToNext()) add(cursor.getString(0)) } }
         val ids = list(owner, "ids").filter { it.text("bucket") == bucket }

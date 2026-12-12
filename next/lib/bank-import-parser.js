@@ -127,6 +127,12 @@ function inferBankName(text, sender) {
 
 function getNonTransactionReason(message) {
   const text = normalizeBankMessage(message);
+  // Keep completed cashback credits even if an offer follows the payment.
+  if (/\bcashback\b/i.test(text) &&
+      /\b(?:get up to|cashback\*? waiting|open (?:an? |your )?(?:\w+ ){0,4}(?:account|a\/c)|activate your offer)\b/i.test(text) &&
+      !/\b(?:dr|cr|debited|credited|paid|received|deposited|refunded|reversed|spent|withdrawn|transferred|sent|deducted|charged)\b/i.test(text)) {
+    return "promotion";
+  }
   const rules = [
     ["payment_request", /requested money|money request|collect request|request(?:ed)? (?:you to )?pay|on approv(?:al|ing).{0,80}(?:will be|would be) debited|\b(?:payment|collect) request\b/i],
     ["unsettled", /\b(?:pending|awaiting confirmation|due to be|yet to be|request to transfer|verification (?:hold|charge)|temporary (?:hold|authorization))\b|\b(?:could not|cannot|unable to|if|scheduled to|will|would|may)\b.{0,45}\b(?:charge[d]?|deduct(?:ed)?|paid|withdrawn|sent)\b/i],

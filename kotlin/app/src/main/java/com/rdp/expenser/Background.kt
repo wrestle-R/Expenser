@@ -2,20 +2,15 @@ package com.rdp.expenser
 
 import android.Manifest
 import android.app.Application
-import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
-import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
-import android.provider.Telephony
-import android.service.notification.NotificationListenerService
-import android.service.notification.StatusBarNotification
 import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
 import androidx.core.app.NotificationCompat
@@ -25,6 +20,8 @@ import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.ExistingWorkPolicy
+import androidx.work.OutOfQuotaPolicy
+import androidx.work.workDataOf
 import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
@@ -35,9 +32,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
-import java.security.MessageDigest
 import java.time.Instant
-import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
 class ExpenserApp : Application() {
@@ -45,6 +40,8 @@ class ExpenserApp : Application() {
     internal val remote by lazy { Remote(data) }
     internal val updater by lazy { AppUpdater(this) }
     internal val syncLock = Mutex()
+    internal val smsLock = Mutex()
+    @Volatile internal var smsListener: SmsNotificationListener? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -58,82 +55,8 @@ class ExpenserApp : Application() {
 }
 
 internal val Context.expenser: ExpenserApp get() = applicationContext as ExpenserApp
-private fun Context.allowed(permission: String) =
+internal fun Context.allowed(permission: String) =
     ContextCompat.checkSelfPermission(this, permission) == PackageManager.PERMISSION_GRANTED
-
-private val ingest = Executors.newSingleThreadExecutor()
-
-internal fun captureSms(context: Context, sender: String?, body: String, at: Long, source: String) {
-    val app = context.expenser
-    val owner = app.remote.owner() ?: return
-    if (!smsEnabled(app, owner)) return
-    val normalized = body.replace(Regex("\\s+"), " ").trim().take(4000)
-    if (!FinancialSmsCandidateDetector.isCandidate(normalized)) return
-    val signature = MessageDigest.getInstance("SHA-256")
-        .digest("${sender.orEmpty().lowercase()}|$normalized".toByteArray()).urlBase64()
-    val id = "sms-$signature-$at"
-    app.data.capture(owner, id, json(
-        "sourceKey" to id, "sender" to sender, "message" to normalized,
-        "capturedAt" to Instant.ofEpochMilli(at).toString(), "sourcePackage" to source
-    ))
-}
-
-class SmsReceiver : BroadcastReceiver() {
-    override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action != Telephony.Sms.Intents.SMS_RECEIVED_ACTION) return
-        val segments = Telephony.Sms.Intents.getMessagesFromIntent(intent)
-        val first = segments.firstOrNull() ?: return
-        val pending = goAsync()
-        ingest.execute {
-            try {
-                captureSms(context, first.originatingAddress, segments.joinToString("") { it.messageBody.orEmpty() },
-                    first.timestampMillis.takeIf { it > 0 } ?: System.currentTimeMillis(), "android.sms")
-                SyncWorker.enqueue(context)
-            } finally {
-                pending.finish()
-            }
-        }
-    }
-}
-
-class SmsNotificationListener : NotificationListenerService() {
-    override fun onNotificationPosted(notification: StatusBarNotification) {
-        if (allowed(Manifest.permission.RECEIVE_SMS)) return
-        if (notification.packageName != Telephony.Sms.getDefaultSmsPackage(this)) return
-        if (notification.notification.flags and Notification.FLAG_GROUP_SUMMARY != 0) return
-        val extras = notification.notification.extras
-        val message = SmsNotificationTextSelector.select(
-            extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString(),
-            extras.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)?.map(CharSequence::toString).orEmpty(),
-            extras.getCharSequence(Notification.EXTRA_TEXT)?.toString(),
-            NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(notification.notification)
-                ?.messages?.map { it.text.toString() }.orEmpty()
-        ) ?: return
-        ingest.execute {
-            captureSms(this, extras.getCharSequence(Notification.EXTRA_TITLE)?.toString(), message,
-                notification.postTime, notification.packageName)
-            SyncWorker.enqueue(this)
-        }
-    }
-}
-
-internal fun importInbox(context: Context, days: Int): Int {
-    if (!context.allowed(Manifest.permission.READ_SMS)) return 0
-    val since = (System.currentTimeMillis() - TimeUnit.DAYS.toMillis(days.toLong())).toString()
-    val columns = arrayOf(Telephony.Sms.ADDRESS, Telephony.Sms.BODY, Telephony.Sms.DATE, Telephony.Sms.DATE_SENT)
-    var count = 0
-    context.contentResolver.query(Telephony.Sms.Inbox.CONTENT_URI, columns, "date>=?",
-        arrayOf(since), "date DESC")?.use { cursor ->
-        while (cursor.moveToNext()) {
-            val sent = cursor.getLong(3)
-            captureSms(context, cursor.getString(0), cursor.getString(1).orEmpty(),
-                sent.takeIf { it > 0 } ?: cursor.getLong(2), "android.sms")
-            count++
-        }
-    }
-    SyncWorker.enqueue(context)
-    return count
-}
 
 class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     private val app = context.expenser
@@ -141,8 +64,13 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
     private val remote = app.remote
 
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
+        if (inputData.getBoolean("smsOnly", false)) return@withContext app.smsLock.withLock { importSms() }
         app.syncLock.withLock {
             val owner = remote.owner() ?: return@withLock Result.success()
+            if (inputData.getBoolean("periodic", false) && smsEnabled(app, owner)) {
+                data.prepareSms(owner)
+                if (data.pendingSms(owner) > 0) enqueueSms(app)
+            }
             var retry = false
             val blocked = HashSet<Pair<String, String>>()
             for (edit in data.edits(owner)) {
@@ -156,9 +84,25 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
                     retry = true
                 }
             }
-            val queued = if (smsEnabled(app, owner)) data.list(owner, "sms").filterNot { it.optBoolean("done") }.take(30) else emptyList()
+            if (remote.owner() == owner) {
+                deliverNotifications(owner)
+                retry = !pull(owner) || retry
+                refreshWidgets(app)
+            }
+            if (retry || data.edits(owner).isNotEmpty()) Result.retry() else Result.success()
+        }
+    }
+
+    private fun importSms(): Result {
+        val owner = remote.owner() ?: return Result.success()
+        if (!smsEnabled(app, owner)) return Result.success()
+        data.prepareSms(owner)
+        if (data.pendingSms(owner) == 0) return Result.success()
+        var retry = false
+        do {
+            val queued = data.list(owner, "sms_pending").sortedByDescending { it.text("capturedAt") }.take(30)
             for (message in queued) {
-                if (isStopped || remote.owner() != owner || !smsEnabled(app, owner)) break
+                if (isStopped || remote.owner() != owner || !smsEnabled(app, owner)) return Result.success()
                 try {
                     parse(owner, message)
                 } catch (e: Exception) {
@@ -176,12 +120,12 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
             }
             if (remote.owner() == owner) {
                 deliverNotifications(owner)
-                retry = !pull(owner) || retry
-                refreshWidgets(app)
+                scheduleWidgetRefresh(app)
             }
-            val remaining = smsEnabled(app, owner) && data.list(owner, "sms").any { !it.optBoolean("done") }
-            if (retry || remaining || data.edits(owner).isNotEmpty()) Result.retry() else Result.success()
-        }
+            // A healthy backlog should drain immediately. Back off only after a real failure.
+        } while (!retry && data.pendingSms(owner) > 0)
+        enqueue(app)
+        return if (retry) Result.retry() else Result.success()
     }
 
     private fun push(owner: String, edit: Edit) {
@@ -238,7 +182,11 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
                 data.replace(owner, bucket, rows)
             }
         }
-        retrieve { data.replace(owner, "transactions", remote.transactions(owner)) }
+        retrieve {
+            val beforePull = data.smsRevision
+            data.replace(owner, "transactions", remote.transactions(owner), beforePull)
+            if (beforePull != data.smsRevision) complete = false
+        }
         retrieve {
             val profile = remote.api(owner, "user/profile").getJSONObject("profile")
             data.replace(owner, "profile", listOf(profile.put("_id", PROFILE_ID)))
@@ -248,7 +196,17 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
 
     private fun parse(owner: String, message: JSONObject) {
         val id = message.getString("_id")
-        val result = remote.api(owner, "bank-imports/parse", "POST", message)
+        val text = message.text("message")
+        if (FinancialSmsCandidateDetector.isCashbackAd(text)) {
+            data.finishSms(owner, id, null, null, false)
+            return
+        }
+        val result = CompactBankSms.parse(text)?.let {
+            json("kind" to "transaction", "importSource" to "sms_notification", "importSourceKey" to it.key,
+                "parsed" to json("type" to it.type, "amount" to it.amount, "payee" to it.payee,
+                    "occurredAt" to it.date, "accountSuffix" to it.suffix, "availableBalance" to it.balance,
+                    "referenceNumber" to it.reference, "confidence" to "high"))
+        } ?: remote.api(owner, "bank-imports/parse", "POST", message)
         when (result.text("kind")) {
             "non_transaction" -> data.finishSms(owner, id, null, null, false)
             "transaction" -> {
@@ -277,7 +235,7 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
         }
     }
 
-    private fun deliverNotifications(owner: String) {
+    private fun deliverNotifications(owner: String) = synchronized(app) {
         if (Build.VERSION.SDK_INT >= 33 && !app.allowed(Manifest.permission.POST_NOTIFICATIONS)) return
         val manager = app.getSystemService(NotificationManager::class.java)
         for (row in data.list(owner, "notifications")) {
@@ -316,9 +274,20 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
             WorkManager.getInstance(context).enqueueUniqueWork("expenser-sync", ExistingWorkPolicy.KEEP, request)
         }
 
+        // Independent wake-ups avoid losing a capture to KEEP while a worker is finishing.
+        // smsLock serializes delivery. Extra wake-ups find an empty queue and do no network I/O.
+        internal fun enqueueSms(context: Context) {
+            val request = OneTimeWorkRequestBuilder<SyncWorker>().setConstraints(online)
+                .setInputData(workDataOf("smsOnly" to true))
+                .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 10, TimeUnit.SECONDS)
+            if (Build.VERSION.SDK_INT >= 31) request.setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
+            WorkManager.getInstance(context).enqueue(request.build())
+        }
+
         internal fun periodic(context: Context) {
-            val request = PeriodicWorkRequestBuilder<SyncWorker>(15, TimeUnit.MINUTES).setConstraints(online).build()
-            WorkManager.getInstance(context).enqueueUniquePeriodicWork("expenser-periodic", ExistingPeriodicWorkPolicy.KEEP, request)
+            val request = PeriodicWorkRequestBuilder<SyncWorker>(15, TimeUnit.MINUTES).setConstraints(online)
+                .setInputData(workDataOf("periodic" to true)).build()
+            WorkManager.getInstance(context).enqueueUniquePeriodicWork("expenser-periodic", ExistingPeriodicWorkPolicy.UPDATE, request)
         }
     }
 }
@@ -327,9 +296,9 @@ internal fun smsEnabled(app: ExpenserApp, owner: String): Boolean =
     app.data.get(owner, "settings", "imports")?.optBoolean("enabled", true) ?: (owner != DEVICE_OWNER)
 
 internal fun setSmsEnabled(app: ExpenserApp, owner: String, enabled: Boolean) {
-    app.data.put(owner, "settings", "imports", json("enabled" to enabled))
+    app.data.put(owner, "settings", "imports", json("enabled" to enabled, "enabledAt" to System.currentTimeMillis()))
     TileService.requestListeningState(app, android.content.ComponentName(app, SmsImportTile::class.java))
-    if (enabled) SyncWorker.enqueue(app)
+    if (enabled) app.catchUpSms()
 }
 
 class SmsImportTile : TileService() {

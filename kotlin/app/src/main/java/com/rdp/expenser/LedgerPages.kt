@@ -84,6 +84,9 @@ internal fun Ledger.balances(rows: List<JSONObject>): Map<String, Double> {
 @Composable
 internal fun HomePage(ledger: Ledger, revision: Long, go: (String) -> Unit, log: (JSONObject) -> Unit) {
     val snapshot = rememberLedgerTransactions(ledger, revision)
+    val waiting = remember(ledger, revision) {
+        if (smsEnabled(ledger.app, ledger.owner)) ledger.data.pendingSms(ledger.owner) else 0
+    }
     val rows = snapshot.orEmpty()
     val workflows = remember(revision, ledger) { ledger.data.list(ledger.owner, "workflows") }
     val balances = remember(revision, ledger, rows) { ledger.balances(rows) }
@@ -104,8 +107,11 @@ internal fun HomePage(ledger: Ledger, revision: Long, go: (String) -> Unit, log:
             .padding(horizontal = 20.dp).padding(top = 4.dp, bottom = 28.dp)) {
             val firstName = ledger.profile.text("name").trim().substringBefore(' ')
             AppText(if (firstName.isEmpty()) "Hey." else "Hey, $firstName.", 24, weight = FontWeight.Bold)
-            AppText(if (online) "Your money, at a glance."
-                else "Saved on this device. Changes sync when you’re back online.",
+            AppText(when {
+                waiting > 0 -> smsProgress(waiting, online)
+                online -> "Your money, at a glance."
+                else -> "Saved on this device. Changes sync when you’re back online."
+            },
                 color = colors.muted, modifier = Modifier.padding(top = 4.dp, bottom = 24.dp))
 
             ScheduledReminders(ledger, revision)
@@ -277,6 +283,9 @@ private fun ScheduledReminders(ledger: Ledger, revision: Long) {
 @Composable
 internal fun TransactionPage(ledger: Ledger, revision: Long, reviewFilter: Boolean, edit: (JSONObject) -> Unit, onAdd: () -> Unit) {
     val snapshot = rememberLedgerTransactions(ledger, revision)
+    val waiting = remember(ledger, revision) {
+        if (smsEnabled(ledger.app, ledger.owner)) ledger.data.pendingSms(ledger.owner) else 0
+    }
     val rows = snapshot.orEmpty()
     val hidden = ledger.setting("privacy").optBoolean("hidden")
     val online = onlineStatus()
@@ -311,10 +320,11 @@ internal fun TransactionPage(ledger: Ledger, revision: Long, reviewFilter: Boole
         if (reviewFilter) pending.firstOrNull()?.let(edit)
     }
     Column(Modifier.fillMaxSize()) {
-        val subtitle = if (snapshot == null) "Loading transactions" else
+        val subtitle = if (waiting > 0) smsProgress(waiting, online)
+            else if (snapshot == null) "Loading transactions" else
             (if (filtering && result != null) "${filtered.size} matches · " else "") + "${rows.size} total transactions"
         AppHeader("Transactions", subtitle) {
-            AppIconButton("refresh-outline", "Refresh transactions", { SyncWorker.enqueue(ledger.app) })
+            AppIconButton("refresh-outline", "Refresh transactions", { ledger.app.catchUpSms(); SyncWorker.enqueue(ledger.app) })
             PrivacyAction(ledger, hidden)
             AppButton("Add", onAdd, icon = "add")
         }

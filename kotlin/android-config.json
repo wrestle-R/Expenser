@@ -3,10 +3,10 @@
   "SUPABASE_URL": "https://gyecojxcdmjulwtfuuoz.supabase.co",
   "SUPABASE_PUBLISHABLE_KEY": "sb_publishable_lLSV2oTNjQVYnOBtwPE5lg_zcx-bmqv",
   "version": "2.3.4",
-  "versionCode": 107,
+  "versionCode": 108,
   "notes": [
     "New bank messages and refreshes no longer wait behind a failed sync.",
     "Expenser checks for missed bank SMS in the background when connected and inbox access is enabled.",
-    "Updates clear old retry delays while keeping queued messages and edits."
+    "Outdated balance alerts no longer cause repeated sync failures."
   ]
 }

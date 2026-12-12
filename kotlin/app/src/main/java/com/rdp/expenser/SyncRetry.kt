@@ -12,3 +12,8 @@ internal fun syncRetry(failed: Boolean, recovery: Boolean, attempt: Int): SyncRe
     attempt < 4 -> SyncRetry.RETRY
     else -> SyncRetry.NONE
 }
+
+// Reconciliation accepts only the current pending alert. A choice made on an
+// older alert cannot be applied to its replacement.
+internal fun obsoleteBalanceChoice(table: String, verb: String, status: Int) =
+    table == "alerts" && verb == "POST" && status == 409

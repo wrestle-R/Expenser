@@ -163,6 +163,13 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
         val response = try {
             remote.api(owner, path, edit.verb, body)
         } catch (e: HttpFailure) {
+            if (obsoleteBalanceChoice(edit.table, edit.verb, e.status)) {
+                // Retire just this edit. The regular pull below fetches the current
+                // alert and profile, leaving the latest balance decision to the user.
+                data.acknowledge(owner, edit, null)
+                android.util.Log.i("ExpenserSync", "Obsolete balance choice cleared")
+                return
+            }
             if (edit.verb == "DELETE" && e.status == 404) JSONObject() else throw e
         }
         val key = when (edit.table) {

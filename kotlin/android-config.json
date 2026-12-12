@@ -2,12 +2,10 @@
   "API_URL": "https://expenser-rdp.vercel.app",
   "SUPABASE_URL": "https://gyecojxcdmjulwtfuuoz.supabase.co",
   "SUPABASE_PUBLISHABLE_KEY": "sb_publishable_lLSV2oTNjQVYnOBtwPE5lg_zcx-bmqv",
-  "version": "2.3.4",
-  "versionCode": 109,
+  "version": "2.3.5",
+  "versionCode": 110,
   "notes": [
-    "New bank messages and refreshes no longer wait behind a failed sync.",
-    "Expenser checks for missed bank SMS in the background when connected and inbox access is enabled.",
-    "Outdated balance alerts no longer cause repeated sync failures.",
-    "Bank of Baroda withdrawals now use the withdrawal amount and course promotions stay out of review."
+    "This release gives the SMS import fixes from 2.3.4 build 109 a distinct version number.",
+    "It includes background checks for missed bank messages, faster recovery after sync failures, Bank of Baroda withdrawal parsing and course promotion filtering."
   ]
 }

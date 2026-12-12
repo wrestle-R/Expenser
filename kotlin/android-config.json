@@ -2,11 +2,11 @@
   "API_URL": "https://expenser-rdp.vercel.app",
   "SUPABASE_URL": "https://gyecojxcdmjulwtfuuoz.supabase.co",
   "SUPABASE_PUBLISHABLE_KEY": "sb_publishable_lLSV2oTNjQVYnOBtwPE5lg_zcx-bmqv",
-  "version": "2.3.3",
-  "versionCode": 106,
+  "version": "2.3.4",
+  "versionCode": 107,
   "notes": [
-    "Bank SMS import now checks for missed messages when you reopen Expenser with inbox access.",
-    "Compact Union Bank payments appear faster and cashback promotions stay out of message review.",
-    "Choose 7, 30 or 90 days and see how many new bank messages a scan finds."
+    "New bank messages and refreshes no longer wait behind a failed sync.",
+    "Expenser checks for missed bank SMS in the background when connected and inbox access is enabled.",
+    "Updates clear old retry delays while keeping queued messages and edits."
   ]
 }

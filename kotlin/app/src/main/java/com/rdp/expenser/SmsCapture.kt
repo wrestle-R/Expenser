@@ -29,10 +29,11 @@ private fun envelope(sender: String?, body: String, at: Long, source: String): J
         "capturedAt" to Instant.ofEpochMilli(at).toString(), "sourcePackage" to source)
 }
 
-private fun ExpenserApp.captureLive(messages: List<JSONObject>) {
-    if (messages.isEmpty()) return
-    val owner = remote.owner() ?: return
-    if (smsEnabled(this, owner) && data.capture(owner, messages).queued > 0) SyncWorker.enqueueSms(this)
+private fun ExpenserApp.captureLive(messages: List<JSONObject>): androidx.work.Operation? {
+    if (messages.isEmpty()) return null
+    val owner = remote.owner() ?: return null
+    if (!smsEnabled(this, owner) || data.capture(owner, messages).queued == 0) return null
+    return SyncWorker.enqueueSms(this)
 }
 
 class SmsReceiver : BroadcastReceiver() {
@@ -45,7 +46,12 @@ class SmsReceiver : BroadcastReceiver() {
             try {
                 val message = envelope(first.originatingAddress, segments.joinToString("") { it.messageBody.orEmpty() },
                     first.timestampMillis.takeIf { it > 0 } ?: System.currentTimeMillis(), "android.sms")
-                if (message != null) context.expenser.captureLive(listOf(message))
+                if (message != null) {
+                    // Keep the receiver alive until WorkManager persists the wake-up, never for the network.
+                    val scheduled = context.expenser.captureLive(listOf(message))
+                    if (scheduled != null) runCatching { scheduled.result.get(2, TimeUnit.SECONDS) }
+                        .onFailure { android.util.Log.w("ExpenserSync", "SMS saved, scheduling not confirmed") }
+                }
             } finally {
                 pending.finish()
             }
@@ -101,17 +107,18 @@ class SmsNotificationListener : NotificationListenerService() {
 }
 
 // Keep inbox I/O off the broadcast executor so an incoming SMS never waits behind a history scan.
-internal fun ExpenserApp.catchUpSms() {
-    scans.execute {
-        val owner = remote.owner() ?: return@execute
-        data.prepareSms(owner)
-        if (!smsEnabled(this, owner)) return@execute
-        smsListener?.replay()
-        if (data.pendingSms(owner) > 0) SyncWorker.enqueueSms(this)
-        if (allowed(Manifest.permission.READ_SMS)) {
-            runCatching { importInbox(this, owner, 7, automatic = true) }
-                .onFailure { android.util.Log.w("Expenser", "Could not check recent bank messages") }
-        }
+internal fun ExpenserApp.catchUpSms() = scans.execute { checkRecentSms() }
+
+@Synchronized
+internal fun ExpenserApp.checkRecentSms() {
+    val owner = remote.owner() ?: return
+    data.prepareSms(owner)
+    if (!smsEnabled(this, owner)) return
+    smsListener?.replay()
+    if (data.pendingSms(owner) > 0) SyncWorker.enqueueSms(this)
+    if (allowed(Manifest.permission.READ_SMS)) {
+        runCatching { importInbox(this, owner, 7, automatic = true) }
+            .onFailure { android.util.Log.w("ExpenserSync", "Could not check recent bank messages") }
     }
 }
 

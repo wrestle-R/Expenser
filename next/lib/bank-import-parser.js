@@ -128,8 +128,10 @@ function inferBankName(text, sender) {
 function getNonTransactionReason(message) {
   const text = normalizeBankMessage(message);
   // Keep completed cashback credits even if an offer follows the payment.
-  if (/\bcashback\b/i.test(text) &&
-      /\b(?:get up to|cashback\*? waiting|open (?:an? |your )?(?:\w+ ){0,4}(?:account|a\/c)|activate your offer)\b/i.test(text) &&
+  const courseOffer = /\bbook (?:your |an? )?(?:\w+ ){0,4}info(?:rmation)? session\b/i.test(text);
+  const cashbackOffer = /\bcashback\b/i.test(text) &&
+      /\b(?:get up to|cashback\*? waiting|open (?:an? |your )?(?:\w+ ){0,4}(?:account|a\/c)|activate your offer)\b/i.test(text);
+  if ((courseOffer || cashbackOffer) &&
       !/\b(?:dr|cr|debited|credited|paid|received|deposited|refunded|reversed|spent|withdrawn|transferred|sent|deducted|charged)\b/i.test(text)) {
     return "promotion";
   }
@@ -175,7 +177,7 @@ function extractAmount(text, directionIndex) {
   const ranked = matches.map((match) => {
     const prefix = text.slice(Math.max(0, match.index - 45), match.index);
     // Available balance, limits, and dues are never the transaction amount.
-    const balance = /(?:bal(?:ance)?|limit|due|outstanding)\s*[:=.-]?\s*$/i.test(prefix);
+    const balance = /(?:bal(?:ance)?|\b(?:avlbl|avl|available)\.?\s+(?:amt|amount)|limit|due|outstanding)\s*[:=.-]?\s*$/i.test(prefix);
     return { amount: parseAmount(match[1]), distance: Math.abs(match.index - directionIndex), balance };
   }).filter((item) => item.amount != null && !item.balance).sort((a, b) => a.distance - b.distance);
   if (!ranked.length) return null;

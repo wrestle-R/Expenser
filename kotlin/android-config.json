@@ -3,10 +3,11 @@
   "SUPABASE_URL": "https://gyecojxcdmjulwtfuuoz.supabase.co",
   "SUPABASE_PUBLISHABLE_KEY": "sb_publishable_lLSV2oTNjQVYnOBtwPE5lg_zcx-bmqv",
   "version": "2.3.4",
-  "versionCode": 108,
+  "versionCode": 109,
   "notes": [
     "New bank messages and refreshes no longer wait behind a failed sync.",
     "Expenser checks for missed bank SMS in the background when connected and inbox access is enabled.",
-    "Outdated balance alerts no longer cause repeated sync failures."
+    "Outdated balance alerts no longer cause repeated sync failures.",
+    "Bank of Baroda withdrawals now use the withdrawal amount and course promotions stay out of review."
   ]
 }

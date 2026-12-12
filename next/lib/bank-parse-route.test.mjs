@@ -89,3 +89,27 @@ test("cashback solicitations skip review while completed cashback stays income",
   const result = await (await post(request({ ...envelope, message: "Cashback Rs.100 credited to account *1234." }))).json();
   assert.equal(result.parsed.type, "income");
 });
+
+test("Bank of Baroda available amount is not another withdrawal", async () => {
+  const { post } = harness();
+  const message = "Rs.12000 withdrawn from A/c ...1234. Total Bal:Rs.8900.00CR. Avlbl Amt:Rs.8800.00(06-12-2026 10:14:11). If discrepancies contact Branch/Call 18000000 - Bank of Baroda";
+  const parse = async message => (await post(request({ ...envelope, message, sender: "JK-BOBTXN-S" }))).json();
+  const result = await parse(message);
+  assert.equal(result.kind, "transaction");
+  assert.equal(result.parsed.type, "expense");
+  assert.equal(result.parsed.bankName, "Bank of Baroda");
+  assert.equal(result.parsed.amount, 12000);
+  assert.equal(result.parsed.accountSuffix, "1234");
+  assert.equal(result.parsed.availableBalance, 8900);
+  assert.equal(result.parsed.occurredAt, "2026-12-06T04:44:11.000Z");
+  assert.equal((await parse(message.replace("Avlbl Amt:", "Also paid "))).kind, "unparsed");
+  assert.equal((await parse("Withdrawal completed. Avlbl Amt:Rs.8800.00")).kind, "unparsed");
+});
+
+test("course invitations are excluded even when a URL contains a financial keyword", async () => {
+  const { post } = harness();
+  const message = "A guest offered Rs 20L to a startup on our campus. Book your SSB UG info session: https://example.test/ac/learn";
+  const result = await (await post(request({ ...envelope, message }))).json();
+  assert.equal(result.kind, "non_transaction");
+  assert.equal(result.reason, "promotion");
+});

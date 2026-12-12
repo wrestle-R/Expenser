@@ -33,11 +33,22 @@ class BankSmsTest {
             "Get up to Rs.1,680 cashback* on recharges, bill payments & online transactions with an Airtel Payments Bank Account. Open Account Now",
             "You have Rs.100 Cashback* waiting on mobile no. ending 1234.Open an Airtel Payments Bank A/c to activate your offer"
         )) {
-            assertTrue(FinancialSmsCandidateDetector.isCashbackAd(ad))
+            assertTrue(FinancialSmsCandidateDetector.isPromotion(ad))
             assertFalse(FinancialSmsCandidateDetector.isCandidate(ad))
         }
         assertTrue(FinancialSmsCandidateDetector.isCandidate("Cashback Rs.100 credited to A/c *1234"))
-        assertFalse(FinancialSmsCandidateDetector.isCashbackAd("Rs.100 cashback credited. Get up to Rs.50 more"))
+        assertFalse(FinancialSmsCandidateDetector.isPromotion("Rs.100 cashback credited. Get up to Rs.50 more"))
+    }
+
+    @Test fun cleansCourseAdsAndRechecksBarodaWithoutReplayingOtherReviews() {
+        val ad = "A guest offered Rs 20L to a startup. Book your SSB UG info session: https://example.test/ac/course"
+        assertTrue(FinancialSmsCandidateDetector.isPromotion(ad))
+        assertFalse(FinancialSmsCandidateDetector.isCandidate(ad))
+        assertFalse(FinancialSmsCandidateDetector.isPromotion("Rs.10 paid. Book your info session today."))
+        val withdrawal = "Rs.12000 withdrawn from A/c ...1234. Total Bal:Rs.8900.00CR. Avlbl Amt:Rs.8800.00(06-12-2026 10:14:11). If discrepancies contact Branch/Call 18000000 - Bank of Baroda"
+        assertTrue(FinancialSmsCandidateDetector.isCandidate(withdrawal))
+        assertTrue(FinancialSmsCandidateDetector.hasUpdatedParser(withdrawal))
+        assertFalse(FinancialSmsCandidateDetector.hasUpdatedParser("Lien of Rs.500 on your account"))
     }
 
     @Test fun catchUpIsBoundedOverlapsAndRespectsPause() {

@@ -225,7 +225,7 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
     private fun parse(owner: String, message: JSONObject) {
         val id = message.getString("_id")
         val text = message.text("message")
-        if (FinancialSmsCandidateDetector.isCashbackAd(text)) {
+        if (FinancialSmsCandidateDetector.isPromotion(text)) {
             data.finishSms(owner, id, null, null, false)
             return
         }

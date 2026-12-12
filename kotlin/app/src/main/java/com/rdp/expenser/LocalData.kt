@@ -131,10 +131,12 @@ internal class LocalData(context: Context) : SQLiteOpenHelper(context, "expenser
     ).use { it.moveToFirst(); it.getInt(0) }
 
     fun prepareSms(owner: String) {
-        if (get(owner, "settings", "sms-queue-v2") != null) return
+        if (get(owner, "settings", "sms-queue-v3") != null) return
         transactionIfChanged { db ->
-            if (get(owner, "settings", "sms-queue-v2") != null) return@transactionIfChanged false
-            for (row in list(owner, "sms")) {
+            if (get(owner, "settings", "sms-queue-v3") != null) return@transactionIfChanged false
+            val migrateQueue = get(owner, "settings", "sms-queue-v2") == null
+            val legacy = if (migrateQueue) list(owner, "sms") else emptyList()
+            for (row in legacy) {
                 if (row.optBoolean("done")) continue
                 val id = row.getString("_id")
                 write(db, owner, "sms_pending", id, row)
@@ -144,13 +146,13 @@ internal class LocalData(context: Context) : SQLiteOpenHelper(context, "expenser
                 val id = row.getString("_id")
                 val text = row.text("message")
                 val envelope = row.optJSONObject("envelope")
-                if (FinancialSmsCandidateDetector.isCashbackAd(text)) {
+                if (FinancialSmsCandidateDetector.isPromotion(text)) {
                     erase(db, owner, "reviews", id)
-                } else if (envelope != null && CompactBankSms.parse(text) != null) {
+                } else if (envelope != null && FinancialSmsCandidateDetector.hasUpdatedParser(text)) {
                     write(db, owner, "sms_pending", id, envelope.put("_id", id))
                 }
             }
-            write(db, owner, "settings", "sms-queue-v2", json("ready" to true))
+            write(db, owner, "settings", "sms-queue-v3", json("ready" to true))
             true
         }
     }

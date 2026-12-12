@@ -20,14 +20,25 @@ internal object FinancialSmsCandidateDetector {
     RegexOption.IGNORE_CASE
   )
 
-  fun isCashbackAd(message: String) = message.contains("cashback", ignoreCase = true) &&
-    solicitation.containsMatchIn(message) && !completedOrReviewAction.containsMatchIn(message)
+  private val courseOffer = Regex(
+    """\bbook (?:your |an? )?(?:\w+ ){0,4}info(?:rmation)? session\b""", RegexOption.IGNORE_CASE
+  )
+  private val barodaWithdrawal = Regex(
+    """\bwithdrawn from A/c\b.*\bTotal Bal:.*\bAvlbl Amt:.*Bank of Baroda\b""", RegexOption.IGNORE_CASE
+  )
+
+  fun isPromotion(message: String) = !completedOrReviewAction.containsMatchIn(message) &&
+    (courseOffer.containsMatchIn(message) ||
+      (message.contains("cashback", ignoreCase = true) && solicitation.containsMatchIn(message)))
+
+  fun hasUpdatedParser(message: String) =
+    CompactBankSms.parse(message) != null || barodaWithdrawal.containsMatchIn(message)
 
   private val suffixOrBareAmount = Regex("(?:[0-9][0-9,]*(?:\\.[0-9]{1,2})?\\s+INR\\b|\\b(?:debited|credited)\\s+by\\s+[0-9][0-9,]*(?:\\.[0-9]{1,2})?\\s+(?:on|trf|transfer|to|from)\\b)", RegexOption.IGNORE_CASE)
 
   fun isCandidate(message: String): Boolean {
     val normalized = message.replace(Regex("\\s+"), " ").trim()
-    if (normalized.length < 12 || isCashbackAd(normalized)) return false
+    if (normalized.length < 12 || isPromotion(normalized)) return false
     if (
       clearlyUnrelated.containsMatchIn(normalized) &&
       !completedOrReviewAction.containsMatchIn(normalized)

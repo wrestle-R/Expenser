@@ -19,8 +19,7 @@ import { useRouter, usePathname } from "next/navigation";
 import { useEffect } from "react";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Separator } from "@/components/ui/separator";
-import { createClient } from "@/lib/supabase/client";
-import { useUserContext } from "@/context/UserContext";
+import { AUTH_CHANGE_EVENT, useUserContext } from "@/context/UserContext";
 import { cn } from "@/lib/utils";
 import Link from "next/link";
 
@@ -72,7 +71,9 @@ export function AppSidebar() {
 
   const handleSignOut = async () => {
     localStorage.removeItem("expenser-user-profile");
+    const { createClient } = await import("@/lib/supabase/client");
     await createClient().auth.signOut();
+    window.dispatchEvent(new Event(AUTH_CHANGE_EVENT));
     router.push("/");
   };
 

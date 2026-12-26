@@ -1,17 +1,28 @@
 "use client";
 
 import React, { useEffect } from "react";
+import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
+import { StealthProvider } from "@/context/StealthContext";
+import { ShortcutProvider } from "@/context/ShortcutContext";
 import { useUserContext } from "@/context/UserContext";
+import { TooltipProvider } from "@/components/ui/tooltip";
 import {
   SidebarProvider,
   SidebarInset,
 } from "@/components/ui/sidebar";
 import { AppSidebar } from "../../components/app-sidebar";
-import { BalanceReconciliationPopup } from "../../components/balance-reconciliation-popup";
 import { DashboardTopbar } from "../../components/dashboard-topbar";
-import { DashboardTutorial } from "../../components/dashboard-tutorial";
 import { Skeleton } from "@/components/ui/skeleton";
+
+const BalanceReconciliationPopup = dynamic(
+  () => import("../../components/balance-reconciliation-popup").then((m) => m.BalanceReconciliationPopup),
+  { ssr: false }
+);
+const DashboardTutorial = dynamic(
+  () => import("../../components/dashboard-tutorial").then((m) => m.DashboardTutorial),
+  { ssr: false }
+);
 
 export default function DashboardLayout({
   children,
@@ -57,16 +68,22 @@ export default function DashboardLayout({
   }
 
   return (
-    <SidebarProvider>
-      <AppSidebar />
-      <SidebarInset>
-        <DashboardTopbar />
-        <main className="flex-1 p-4 md:p-6">
-          {children}
-        </main>
-        <BalanceReconciliationPopup />
-        <DashboardTutorial />
-      </SidebarInset>
-    </SidebarProvider>
+    <StealthProvider>
+      <ShortcutProvider>
+        <TooltipProvider>
+          <SidebarProvider>
+            <AppSidebar />
+            <SidebarInset>
+              <DashboardTopbar />
+              <main className="flex-1 p-4 md:p-6">
+                {children}
+              </main>
+              <BalanceReconciliationPopup />
+              <DashboardTutorial />
+            </SidebarInset>
+          </SidebarProvider>
+        </TooltipProvider>
+      </ShortcutProvider>
+    </StealthProvider>
   );
 }

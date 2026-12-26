@@ -9,7 +9,7 @@ import { Check, CreditCard, PiggyBank, ArrowRightLeft, CirclePlay, UserRound } f
 import { cn } from "@/lib/utils";
 import { Separator } from "@/components/ui/separator";
 import { ProfileSetupPanel } from "@/components/profile-setup-panel";
-import { replayDashboardTutorial } from "@/components/dashboard-tutorial";
+import { DASHBOARD_TUTORIAL_REPLAY_EVENT } from "@/lib/dashboard-tutorial";
 import { PROFILE_SETUP_HASH } from "@/lib/profile-navigation";
 import {
   toggleRequiredPaymentMethod,
@@ -139,7 +139,7 @@ export default function ProfilePage() {
                variant="outline"
                data-tutorial-target="tutorial-profile-replay"
                className="h-9 w-full justify-center gap-2 rounded-xl border-primary/15 bg-background/70"
-               onClick={replayDashboardTutorial}
+               onClick={() => window.dispatchEvent(new Event(DASHBOARD_TUTORIAL_REPLAY_EVENT))}
              >
                <CirclePlay className="size-4" />
                Replay tutorial

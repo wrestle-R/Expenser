@@ -5,8 +5,7 @@ import { type FormEvent, useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Eye, EyeOff } from "lucide-react";
-import { createClient } from "@/lib/supabase/client";
-import { useUserContext } from "@/context/UserContext";
+import { AUTH_CHANGE_EVENT, useUserContext } from "@/context/UserContext";
 import {
   getAuthErrorMessage,
   isAuthRateLimitError,
@@ -16,7 +15,6 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
-import { Skeleton } from "@/components/ui/skeleton";
 
 const AUTH_RATE_LIMIT_COOLDOWN_MS = 3 * 60 * 1000;
 
@@ -33,8 +31,8 @@ export default function SignUpPage() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
-  const { authLoaded, isSignedIn } = useUserContext();
-  const loading = !authLoaded || isSignedIn;
+  const { session, profile } = useUserContext();
+  const confirmedSignedIn = Boolean(session?.user || profile);
   const [submitting, setSubmitting] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
@@ -47,8 +45,8 @@ export default function SignUpPage() {
   const cooldownActive = cooldownRemainingMs > 0;
 
   useEffect(() => {
-    if (isSignedIn) router.replace("/dashboard");
-  }, [isSignedIn, router]);
+    if (confirmedSignedIn) router.replace("/dashboard");
+  }, [confirmedSignedIn, router]);
 
   useEffect(() => {
     if (!cooldownActive) return;
@@ -79,6 +77,7 @@ export default function SignUpPage() {
     setMessage("");
 
     try {
+      const { createClient } = await import("@/lib/supabase/client");
       const { data, error: signUpError } = await createClient().auth.signUp({
         email: email.trim(),
         password,
@@ -102,6 +101,7 @@ export default function SignUpPage() {
         return;
       }
 
+      window.dispatchEvent(new Event(AUTH_CHANGE_EVENT));
       router.replace("/onboarding");
       router.refresh();
     } catch (error) {
@@ -110,20 +110,6 @@ export default function SignUpPage() {
       setSubmitting(false);
     }
   };
-
-  if (loading) {
-    return (
-      <div className="flex min-h-svh items-center justify-center bg-background p-4">
-        <Card className="w-full max-w-md flex flex-col gap-5 p-6">
-          <Skeleton className="mx-auto size-12 rounded-xl" />
-          <Skeleton className="h-8 w-2/3" />
-          <Skeleton className="h-11 w-full" />
-          <Skeleton className="h-11 w-full" />
-          <Skeleton className="h-11 w-full" />
-        </Card>
-      </div>
-    );
-  }
 
   return (
     <div className="flex min-h-svh items-center justify-center bg-background p-4">

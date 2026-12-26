@@ -1,6 +1,6 @@
 "use client";
 
-import React, { createContext, useContext, useEffect, useState } from "react";
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
 
 interface StealthContextType {
   isStealthMode: boolean;
@@ -24,19 +24,26 @@ export function StealthProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
-  const setStealthMode = (enabled: boolean) => {
+  const setStealthMode = useCallback((enabled: boolean) => {
     setIsStealthMode(enabled);
     localStorage.setItem(STEALTH_STORAGE_KEY, String(enabled));
-  };
+  }, []);
 
-  const toggleStealthMode = () => {
-    setStealthMode(!isStealthMode);
-  };
+  const toggleStealthMode = useCallback(() => {
+    setIsStealthMode((current) => {
+      const next = !current;
+      localStorage.setItem(STEALTH_STORAGE_KEY, String(next));
+      return next;
+    });
+  }, []);
+
+  const value = useMemo(
+    () => ({ isStealthMode, toggleStealthMode, setStealthMode }),
+    [isStealthMode, toggleStealthMode, setStealthMode]
+  );
 
   return (
-    <StealthContext.Provider
-      value={{ isStealthMode, toggleStealthMode, setStealthMode }}
-    >
+    <StealthContext.Provider value={value}>
       {children}
     </StealthContext.Provider>
   );

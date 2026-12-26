@@ -1,10 +1,20 @@
 "use client";
 
-import React, { createContext, useContext, useEffect, useState, useCallback } from "react";
-import { type Session } from "@supabase/supabase-js";
-import { createClient } from "@/lib/supabase/client";
+import React, { createContext, useContext, useEffect, useMemo, useRef, useState, useCallback } from "react";
+import type { Session } from "@supabase/supabase-js";
 import { getSupabaseAnonKey, getSupabaseUrl } from "@/lib/supabase/config";
 import { withDefaultPaymentMethod } from "@/lib/payment-methods.js";
+
+export const AUTH_CHANGE_EVENT = "expenser-auth-changed";
+
+const SUPABASE_AUTH_COOKIE_PATTERN = /(?:^|;\s*)sb-[^=;]*-auth-token(?:\.\d+)?=/;
+
+function hasSupabaseSessionCookie() {
+  if (typeof document === "undefined") {
+    return false;
+  }
+  return SUPABASE_AUTH_COOKIE_PATTERN.test(document.cookie);
+}
 
 export interface UserProfile {
   userId: string;
@@ -52,11 +62,15 @@ const UserContext = createContext<UserContextType | undefined>(undefined);
 
 export function UserProvider({ children }: { children: React.ReactNode }) {
   const [session, setSession] = useState<Session | null>(null);
+  const [cookieSignedIn, setCookieSignedIn] = useState(false);
   const [authLoaded, setAuthLoaded] = useState(false);
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const isSignedIn = Boolean(session?.user);
+  const authSubscriptionRef = useRef<(() => void) | null>(null);
+  const sessionUserIdRef = useRef<string | undefined>(undefined);
+  sessionUserIdRef.current = session?.user.id;
+  const isSignedIn = Boolean(session?.user) || cookieSignedIn;
 
   const readErrorMessage = useCallback(async (res: Response) => {
     const fallback = `Request failed with status ${res.status}`;
@@ -93,6 +107,11 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
         };
         setProfile(normalizedProfile);
         localStorage.setItem("expenser-user-profile", JSON.stringify(normalizedProfile));
+      } else if (res.status === 401) {
+        setSession(null);
+        setCookieSignedIn(false);
+        setProfile(null);
+        localStorage.removeItem("expenser-user-profile");
       } else if (res.status === 404) {
         setProfile(null);
       } else {
@@ -105,7 +124,7 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
       if (cached) {
         try {
           const cachedProfile = JSON.parse(cached);
-          if (cachedProfile.userId === session?.user.id) {
+          if (!sessionUserIdRef.current || cachedProfile.userId === sessionUserIdRef.current) {
             setProfile({ ...cachedProfile, paymentMethods: withDefaultPaymentMethod(cachedProfile.paymentMethods) });
           }
         } catch { /* An unreadable saved profile cannot help this request. */ }
@@ -114,9 +133,9 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
     } finally {
       setLoading(false);
     }
-  }, [authLoaded, isSignedIn, readErrorMessage, session?.user.id]);
+  }, [authLoaded, isSignedIn, readErrorMessage]);
 
-  const updateProfile = async (data: Partial<UserProfile>) => {
+  const updateProfile = useCallback(async (data: Partial<UserProfile>) => {
     try {
       const res = await fetch("/api/user/profile", {
         method: "PUT",
@@ -140,57 +159,120 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
       setError("Failed to update profile");
       throw err;
     }
-  };
+  }, [readErrorMessage]);
 
   useEffect(() => {
     if (!getSupabaseUrl() || !getSupabaseAnonKey()) {
       setAuthLoaded(true);
+      setLoading(false);
       return;
     }
-    const supabase = createClient();
-    let mounted = true;
 
-    supabase.auth.getSession().then(({ data }) => {
-      if (!mounted) {
+    let mounted = true;
+    let loadingClient = false;
+
+    const ensureSupabaseAuth = () => {
+      if (loadingClient) {
         return;
       }
-      setSession(data.session);
-      setAuthLoaded(true);
-    });
+      loadingClient = true;
+      void import("@/lib/supabase/client")
+        .then(({ createClient }) => {
+          if (!mounted) {
+            return;
+          }
+          const supabase = createClient();
+          void supabase.auth.getSession().then(({ data }) => {
+            if (!mounted) {
+              return;
+            }
+            setSession(data.session);
+            setCookieSignedIn(Boolean(data.session));
+            setAuthLoaded(true);
+            if (!data.session) {
+              setProfile(null);
+              setLoading(false);
+              localStorage.removeItem("expenser-user-profile");
+            }
+          });
 
-    const {
-      data: { subscription },
-    } = supabase.auth.onAuthStateChange((_event, nextSession) => {
-      setSession(nextSession);
-      setAuthLoaded(true);
-      if (!nextSession) {
-        localStorage.removeItem("expenser-user-profile");
+          if (!authSubscriptionRef.current) {
+            const {
+              data: { subscription },
+            } = supabase.auth.onAuthStateChange((_event, nextSession) => {
+              if (!mounted) {
+                return;
+              }
+              setSession(nextSession);
+              setCookieSignedIn(Boolean(nextSession));
+              setAuthLoaded(true);
+              if (!nextSession) {
+                setProfile(null);
+                setLoading(false);
+                localStorage.removeItem("expenser-user-profile");
+              }
+            });
+            authSubscriptionRef.current = () => subscription.unsubscribe();
+          }
+        })
+        .catch((err) => {
+          console.error("[UserContext] Error loading auth client:", err);
+          if (mounted) {
+            setAuthLoaded(true);
+          }
+        })
+        .finally(() => {
+          loadingClient = false;
+        });
+    };
+
+    const syncFromCookie = () => {
+      if (!hasSupabaseSessionCookie()) {
+        setSession(null);
+        setCookieSignedIn(false);
+        setProfile(null);
+        setAuthLoaded(true);
+        setLoading(false);
+        return;
       }
-    });
+      // Mark cookie-based auth immediately so profile and route data requests
+      // start in parallel with loading the Supabase client chunk.
+      setCookieSignedIn(true);
+      setAuthLoaded(true);
+      ensureSupabaseAuth();
+    };
+
+    syncFromCookie();
+    window.addEventListener(AUTH_CHANGE_EVENT, syncFromCookie);
 
     return () => {
       mounted = false;
-      subscription.unsubscribe();
+      window.removeEventListener(AUTH_CHANGE_EVENT, syncFromCookie);
+      authSubscriptionRef.current?.();
+      authSubscriptionRef.current = null;
     };
   }, []);
 
   useEffect(() => {
-    fetchProfile();
+    void fetchProfile();
   }, [fetchProfile]);
 
+  const value = useMemo<UserContextType>(
+    () => ({
+      profile,
+      loading,
+      authLoaded,
+      isSignedIn,
+      session,
+      error,
+      refreshProfile: fetchProfile,
+      updateProfile,
+    }),
+    [profile, loading, authLoaded, isSignedIn, session, error, fetchProfile, updateProfile]
+  );
+
   return (
-    <UserContext.Provider
-      value={{
-        profile,
-        loading,
-        authLoaded,
-        isSignedIn,
-        session,
-        error,
-        refreshProfile: fetchProfile,
-        updateProfile,
-      }}
-    >
+    <UserContext.Provider value={value}>
       {children}
     </UserContext.Provider>
   );

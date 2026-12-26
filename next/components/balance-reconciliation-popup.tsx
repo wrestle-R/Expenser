@@ -13,18 +13,21 @@ type BalanceAlert = {
 };
 
 export function BalanceReconciliationPopup() {
-  const { refreshProfile } = useUserContext();
+  const { refreshProfile, isSignedIn } = useUserContext();
   const [alert, setAlert] = useState<BalanceAlert | null>(null);
   const [saving, setSaving] = useState(false);
 
   const loadAlert = useCallback(async () => {
+    if (!isSignedIn) {
+      return;
+    }
     const res = await fetch("/api/bank-imports/reconcile");
     if (!res.ok) {
       return;
     }
     const data = await res.json();
     setAlert(data.alerts?.[0] ?? null);
-  }, []);
+  }, [isSignedIn]);
 
   useEffect(() => {
     void loadAlert();

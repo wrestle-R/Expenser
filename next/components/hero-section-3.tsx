@@ -1,15 +1,10 @@
-"use client";
-
-import Link from "next/link";
 import {
-  ArrowRight,
   ArrowRightLeft,
   Check,
   CreditCard,
   PiggyBank,
   Wallet,
 } from "lucide-react";
-import { buttonVariants } from "@/components/ui/button";
 import {
   Card,
   CardContent,
@@ -19,8 +14,7 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { Separator } from "@/components/ui/separator";
-import { useUserContext } from "@/context/UserContext";
-import { cn } from "@/lib/utils";
+import { HeroCta } from "./hero-cta";
 import { HeroHeader } from "./header";
 
 const features = [
@@ -39,8 +33,6 @@ const accounts = [
 ];
 
 export default function HeroSection() {
-  const { isSignedIn } = useUserContext();
-
   return (
     <div className="flex min-h-dvh flex-col bg-background">
       <HeroHeader />
@@ -66,26 +58,7 @@ export default function HeroSection() {
                 </p>
               </div>
 
-              <div className="flex flex-wrap items-center gap-3 pt-1">
-                <Link
-                  href={isSignedIn ? "/dashboard" : "/sign-up"}
-                  className={cn(
-                    buttonVariants({ size: "lg" }),
-                    "h-11 gap-3 rounded-full px-6 motion-safe:hover:-translate-y-0.5",
-                  )}
-                >
-                  {isSignedIn ? "Go to Dashboard" : "Get Started Free"}
-                  <ArrowRight data-icon="inline-end" aria-hidden="true" />
-                </Link>
-                {!isSignedIn && (
-                  <Link
-                    href="/sign-in"
-                    className={cn(buttonVariants({ size: "lg", variant: "outline" }), "h-11 rounded-full px-6")}
-                  >
-                    Sign In
-                  </Link>
-                )}
-              </div>
+              <HeroCta />
 
               <p className="hidden text-xs leading-relaxed sm:block text-muted-foreground sm:text-sm">
                 Less guesswork. A little more peace of mind.

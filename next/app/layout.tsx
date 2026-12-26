@@ -1,10 +1,7 @@
 import type { Metadata } from "next";
 import { IBM_Plex_Mono, IBM_Plex_Sans } from "next/font/google";
 import { ThemeProvider } from "@/context/ThemeContext";
-import { StealthProvider } from "@/context/StealthContext";
-import { ShortcutProvider } from "@/context/ShortcutContext";
 import { UserProvider } from "@/context/UserContext";
-import { TooltipProvider } from "@/components/ui/tooltip";
 import "./globals.css";
 
 const fontSans = IBM_Plex_Sans({
@@ -15,7 +12,8 @@ const fontSans = IBM_Plex_Sans({
 
 const fontMono = IBM_Plex_Mono({
   subsets: ["latin"],
-  weight: ["400", "500", "600", "700"],
+  weight: ["400", "500", "600"],
+  preload: false,
   variable: "--font-mono",
 });
 
@@ -42,13 +40,7 @@ export default function RootLayout({
     >
       <body className="font-sans antialiased">
         <ThemeProvider>
-          <StealthProvider>
-            <ShortcutProvider>
-              <UserProvider>
-                <TooltipProvider>{children}</TooltipProvider>
-              </UserProvider>
-            </ShortcutProvider>
-          </StealthProvider>
+          <UserProvider>{children}</UserProvider>
         </ThemeProvider>
       </body>
     </html>

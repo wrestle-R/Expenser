@@ -209,3 +209,34 @@ test("a stale 401 cannot invalidate dashboard prefetches for the new session", a
     else globalThis.document = previousDocument;
   }
 });
+
+test("analysis loaded before hydration is discarded if the cookie changes accounts", async () => {
+  const previousDocument = globalThis.document;
+  const cookie = (id) =>
+    `sb-127-auth-token=${encodeURIComponent(JSON.stringify({ user: { id } }))}`;
+  globalThis.document = { cookie: cookie("user-a") };
+  clearDashboardDataPrefetch();
+  try {
+    const fetcher = async (url) => ({
+      ok: true,
+      status: 200,
+      json: async () => url.includes("reconcile")
+        ? { history: [{ _id: "a-balance" }] }
+        : { transactions: [{ _id: "a-row" }], nextCursor: null },
+    });
+    prewarmDashboardRouteData("/dashboard/analysis", fetcher, ORIGIN);
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.ok(peekPrefetchedAnalysisTransactions());
+    assert.ok(peekPrefetchedAnalysisReconcile());
+
+    document.cookie = cookie("user-b");
+    assert.equal(peekPrefetchedAnalysisTransactions(), null);
+    assert.equal(peekPrefetchedAnalysisReconcile(), null);
+    assert.equal(consumePrefetchedAnalysisTransactions(), null);
+    assert.equal(consumePrefetchedAnalysisReconcile(), null);
+  } finally {
+    clearDashboardDataPrefetch();
+    if (previousDocument === undefined) delete globalThis.document;
+    else globalThis.document = previousDocument;
+  }
+});

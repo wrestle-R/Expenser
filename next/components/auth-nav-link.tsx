@@ -4,6 +4,10 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import React, { useCallback, useEffect, useRef } from "react";
 import { AUTH_CHANGE_EVENT } from "@/context/UserContext";
+import {
+  clearDashboardDataPrefetch,
+  prewarmDashboardRouteData,
+} from "@/lib/dashboard-data-prefetch";
 
 const INTENT_DWELL_MS = 60;
 const INTENT_PREFETCH_TTL_MS = 30_000;
@@ -41,7 +45,9 @@ function normalizeInternalTarget(
 
 /**
  * Authenticated navigation Link that disables speculative viewport prefetch
- * by default and triggers dwell-debounced, deduplicated intent prefetch.
+ * by default, triggers dwell-debounced deduplicated intent prefetch (mouse
+ * hover, touch, keyboard focus), and prewarms committed route API requests
+ * immediately on click/Enter without adding extra auth calls.
  */
 export const AuthNavLink = React.forwardRef<HTMLAnchorElement, AuthNavLinkProps>(
   function AuthNavLink(
@@ -49,6 +55,7 @@ export const AuthNavLink = React.forwardRef<HTMLAnchorElement, AuthNavLinkProps>
       href,
       prefetch = false,
       onClick,
+      onKeyDown,
       onMouseEnter,
       onMouseLeave,
       onFocus,
@@ -74,6 +81,7 @@ export const AuthNavLink = React.forwardRef<HTMLAnchorElement, AuthNavLinkProps>
       const clear = () => {
         cancelPending();
         intentPrefetchCache.clear();
+        clearDashboardDataPrefetch();
       };
       window.addEventListener(AUTH_CHANGE_EVENT, clear);
       return () => {
@@ -111,14 +119,46 @@ export const AuthNavLink = React.forwardRef<HTMLAnchorElement, AuthNavLinkProps>
       }, INTENT_DWELL_MS);
     }, [cancelPending, href, pathname, prefetch, router]);
 
+    const prewarmTargetData = useCallback(() => {
+      const target = normalizeInternalTarget(href);
+      if (!target) return;
+      const current = `${pathname ?? ""}${window.location.search}`;
+      if (target === current) return;
+      prewarmDashboardRouteData(target);
+    }, [href, pathname]);
+
     return (
       <Link
         ref={ref}
         href={href}
         prefetch={prefetch}
+        onKeyDown={(event) => {
+          onKeyDown?.(event);
+          if (
+            event.key === "Enter" &&
+            !event.defaultPrevented &&
+            !event.metaKey &&
+            !event.ctrlKey &&
+            !event.shiftKey &&
+            !event.altKey
+          ) {
+            cancelPending();
+            prewarmTargetData();
+          }
+        }}
         onClick={(event) => {
           cancelPending();
           onClick?.(event);
+          if (
+            event.button === 0 &&
+            !event.defaultPrevented &&
+            !event.metaKey &&
+            !event.ctrlKey &&
+            !event.shiftKey &&
+            !event.altKey
+          ) {
+            prewarmTargetData();
+          }
         }}
         onMouseEnter={(event) => {
           onMouseEnter?.(event);

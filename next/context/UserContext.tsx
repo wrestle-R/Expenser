@@ -4,6 +4,10 @@ import React, { createContext, useContext, useEffect, useMemo, useRef, useState,
 import type { Session } from "@supabase/supabase-js";
 import { getSupabaseAnonKey, getSupabaseUrl } from "@/lib/supabase/config";
 import { withDefaultPaymentMethod } from "@/lib/payment-methods.js";
+import {
+  clearDashboardDataPrefetch,
+  prewarmDashboardRouteData,
+} from "@/lib/dashboard-data-prefetch";
 
 export const AUTH_CHANGE_EVENT = "expenser-auth-changed";
 
@@ -69,6 +73,9 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
   const [error, setError] = useState<string | null>(null);
   const authSubscriptionRef = useRef<(() => void) | null>(null);
   const sessionUserIdRef = useRef<string | undefined>(undefined);
+  const inFlightProfileRef = useRef<Promise<void> | null>(null);
+  const initialPrewarmedRef = useRef(false);
+  const lastAuthSessionRef = useRef(false);
   sessionUserIdRef.current = session?.user.id;
   const isSignedIn = Boolean(session?.user) || cookieSignedIn;
 
@@ -83,6 +90,58 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
+  const fetchProfileNow = useCallback(async () => {
+    if (inFlightProfileRef.current) {
+      return inFlightProfileRef.current;
+    }
+
+    const request = (async () => {
+      try {
+        setLoading(true);
+        setError(null);
+
+        const res = await fetch("/api/user/profile");
+        if (res.ok) {
+          const data = await res.json();
+          const normalizedProfile = {
+            ...data.profile,
+            paymentMethods: withDefaultPaymentMethod(data.profile?.paymentMethods),
+          };
+          setProfile(normalizedProfile);
+          localStorage.setItem("expenser-user-profile", JSON.stringify(normalizedProfile));
+        } else if (res.status === 401) {
+          setSession(null);
+          setCookieSignedIn(false);
+          setProfile(null);
+          clearDashboardDataPrefetch();
+          localStorage.removeItem("expenser-user-profile");
+        } else if (res.status === 404) {
+          setProfile(null);
+        } else {
+          throw new Error(await readErrorMessage(res));
+        }
+      } catch (err) {
+        console.error("[UserContext] Error fetching profile:", err);
+        const cached = localStorage.getItem("expenser-user-profile");
+        if (cached) {
+          try {
+            const cachedProfile = JSON.parse(cached);
+            if (!sessionUserIdRef.current || cachedProfile.userId === sessionUserIdRef.current) {
+              setProfile({ ...cachedProfile, paymentMethods: withDefaultPaymentMethod(cachedProfile.paymentMethods) });
+            }
+          } catch { /* An unreadable saved profile cannot help this request. */ }
+        }
+        setError("Could not load your profile. Try again in a moment.");
+      } finally {
+        setLoading(false);
+        inFlightProfileRef.current = null;
+      }
+    })();
+
+    inFlightProfileRef.current = request;
+    return request;
+  }, [readErrorMessage]);
+
   const fetchProfile = useCallback(async () => {
     if (!authLoaded) {
       return;
@@ -94,46 +153,8 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
       return;
     }
 
-    try {
-      setLoading(true);
-      setError(null);
-
-      const res = await fetch("/api/user/profile");
-      if (res.ok) {
-        const data = await res.json();
-        const normalizedProfile = {
-          ...data.profile,
-          paymentMethods: withDefaultPaymentMethod(data.profile?.paymentMethods),
-        };
-        setProfile(normalizedProfile);
-        localStorage.setItem("expenser-user-profile", JSON.stringify(normalizedProfile));
-      } else if (res.status === 401) {
-        setSession(null);
-        setCookieSignedIn(false);
-        setProfile(null);
-        localStorage.removeItem("expenser-user-profile");
-      } else if (res.status === 404) {
-        setProfile(null);
-      } else {
-        throw new Error(await readErrorMessage(res));
-      }
-    } catch (err) {
-      console.error("[UserContext] Error fetching profile:", err);
-      // Try to load from localStorage as fallback
-      const cached = localStorage.getItem("expenser-user-profile");
-      if (cached) {
-        try {
-          const cachedProfile = JSON.parse(cached);
-          if (!sessionUserIdRef.current || cachedProfile.userId === sessionUserIdRef.current) {
-            setProfile({ ...cachedProfile, paymentMethods: withDefaultPaymentMethod(cachedProfile.paymentMethods) });
-          }
-        } catch { /* An unreadable saved profile cannot help this request. */ }
-      }
-      setError("Could not load your profile. Try again in a moment.");
-    } finally {
-      setLoading(false);
-    }
-  }, [authLoaded, isSignedIn, readErrorMessage]);
+    return fetchProfileNow();
+  }, [authLoaded, isSignedIn, fetchProfileNow]);
 
   const updateProfile = useCallback(async (data: Partial<UserProfile>) => {
     try {
@@ -211,6 +232,7 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
             if (!data.session) {
               setProfile(null);
               setLoading(false);
+              clearDashboardDataPrefetch();
               localStorage.removeItem("expenser-user-profile");
             }
           });
@@ -228,6 +250,7 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
               if (!nextSession) {
                 setProfile(null);
                 setLoading(false);
+                clearDashboardDataPrefetch();
                 localStorage.removeItem("expenser-user-profile");
               }
             });
@@ -266,8 +289,6 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
         }
       };
 
-      // Wait until the page finishes loading before fetching the auth SDK chunk
-      // so it does not compete with critical JS/API requests during first paint.
       if (document.readyState === "complete") {
         idleTimer = globalThis.setTimeout(() => {
           idleTimer = null;
@@ -289,6 +310,7 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
     const syncFromCookie = (immediate = false) => {
       if (!hasSupabaseSessionCookie()) {
         clearDeferredAuth();
+        clearDashboardDataPrefetch();
         setSession(null);
         setCookieSignedIn(false);
         setProfile(null);
@@ -296,10 +318,15 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
         setLoading(false);
         return;
       }
-      // Mark cookie-based auth immediately so profile and route data requests
-      // start without waiting for the Supabase client chunk.
       setCookieSignedIn(true);
       setAuthLoaded(true);
+      if (!initialPrewarmedRef.current) {
+        initialPrewarmedRef.current = true;
+        // Start profile and active dashboard route data immediately without
+        // waiting for a second React commit cycle to mount the page.
+        void fetchProfileNow();
+        prewarmDashboardRouteData(window.location.pathname);
+      }
       if (immediate) {
         ensureSupabaseAuth();
       } else {
@@ -307,7 +334,11 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
       }
     };
 
-    const onAuthChanged = () => syncFromCookie(true);
+    const onAuthChanged = () => {
+      initialPrewarmedRef.current = false;
+      clearDashboardDataPrefetch();
+      syncFromCookie(true);
+    };
 
     syncFromCookie(false);
     window.addEventListener(AUTH_CHANGE_EVENT, onAuthChanged);
@@ -319,11 +350,22 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
       authSubscriptionRef.current?.();
       authSubscriptionRef.current = null;
     };
-  }, []);
+  }, [fetchProfileNow]);
 
   useEffect(() => {
+    const wasSignedIn = lastAuthSessionRef.current;
+    lastAuthSessionRef.current = authLoaded && isSignedIn;
+    if (!authLoaded) return;
+    if (!isSignedIn) {
+      setProfile(null);
+      setLoading(false);
+      return;
+    }
+    if (!wasSignedIn && initialPrewarmedRef.current) {
+      return;
+    }
     void fetchProfile();
-  }, [fetchProfile]);
+  }, [authLoaded, isSignedIn, fetchProfile]);
 
   const value = useMemo<UserContextType>(
     () => ({
@@ -349,7 +391,6 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
 export function useUserContext() {
   const context = useContext(UserContext);
   if (!context) {
-    // Return safe defaults during SSR/prerendering
     return {
       profile: null,
       loading: true,

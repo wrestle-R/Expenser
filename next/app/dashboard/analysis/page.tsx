@@ -1,6 +1,10 @@
 "use client";
 
 import { fetchTransactionHistory } from "@/lib/fetch-transactions.js";
+import {
+  consumePrefetchedAnalysisReconcile,
+  consumePrefetchedAnalysisTransactions,
+} from "@/lib/dashboard-data-prefetch";
 
 import React, { useDeferredValue, useEffect, useMemo, useState } from "react";
 import {
@@ -86,7 +90,11 @@ export default function AnalysisPage() {
     const controller = new AbortController();
     const { signal } = controller;
 
-    void fetchTransactionHistory<Transaction>(fetch, { signal })
+    const txPromise =
+      consumePrefetchedAnalysisTransactions<Transaction>() ??
+      fetchTransactionHistory<Transaction>(fetch, { signal });
+
+    void txPromise
       .then(({ transactions }) => {
         if (!signal.aborted) setTransactions(transactions);
       })
@@ -97,10 +105,17 @@ export default function AnalysisPage() {
         if (!signal.aborted) setLoading(false);
       });
 
-    void fetch("/api/bank-imports/reconcile?includeHistory=true", { signal })
-      .then(async (response) => {
-        if (!response.ok) throw new Error("Could not load bank balance changes");
-        const result = await response.json();
+    const reconcilePromise =
+      consumePrefetchedAnalysisReconcile() ??
+      fetch("/api/bank-imports/reconcile?includeHistory=true", { signal }).then(
+        async (response) => {
+          if (!response.ok) throw new Error("Could not load bank balance changes");
+          return response.json();
+        }
+      );
+
+    void reconcilePromise
+      .then((result) => {
         if (signal.aborted) return;
         setBalanceHistory(result.history ?? []);
         setBalanceStats(result.stats ?? null);

@@ -1,6 +1,7 @@
 "use client";
 
 import { fetchRecentTransactions } from "@/lib/fetch-transactions.js";
+import { consumePrefetchedRecentTransactions } from "@/lib/dashboard-data-prefetch";
 
 import { ScheduledReminders } from "@/components/workflows/scheduled-reminders";
 import React, { useCallback, useEffect, useState } from "react";
@@ -65,13 +66,18 @@ export default function DashboardPage() {
   const [transactions, setTransactions] = useState<Transaction[]>([]);
   const [loadingTxns, setLoadingTxns] = useState(true);
 
-  const fetchTransactions = useCallback(async () => {
-    try { setTransactions(await fetchRecentTransactions<Transaction>(5)); }
+  const fetchTransactions = useCallback(async (usePrefetch = false) => {
+    try {
+      const promise = usePrefetch
+        ? (consumePrefetchedRecentTransactions<Transaction>() ?? fetchRecentTransactions<Transaction>(5))
+        : fetchRecentTransactions<Transaction>(5);
+      setTransactions(await promise);
+    }
     catch (error) { console.error("[Dashboard] Error fetching transactions:", error); }
     finally { setLoadingTxns(false); }
   }, []);
-  useEffect(() => { void fetchTransactions(); }, [fetchTransactions]);
-  const refreshScheduled = useCallback(() => { void fetchTransactions(); void refreshProfile(); }, [fetchTransactions,refreshProfile]);
+  useEffect(() => { void fetchTransactions(true); }, [fetchTransactions]);
+  const refreshScheduled = useCallback(() => { void fetchTransactions(false); void refreshProfile(); }, [fetchTransactions,refreshProfile]);
 
 
   if (!profile && error) {

@@ -1,35 +1,19 @@
 "use client";
 
 import { fetchTransactionHistory, fetchTransactionPage } from "@/lib/fetch-transactions.js";
+import {
+  clearDashboardDataPrefetch,
+  consumePrefetchedTransactionPage,
+} from "@/lib/dashboard-data-prefetch";
 
 import React, { useEffect, useState, useCallback, useMemo, useRef } from "react";
+import dynamic from "next/dynamic";
 import { useUserContext } from "@/context/UserContext";
 import { useStealthMode } from "@/context/StealthContext";
 import { useSearchParams } from "next/navigation";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-  DialogTrigger,
-} from "@/components/ui/dialog";
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog";
-import { Switch } from "@/components/ui/switch";
 import {
   CreditCard,
   PiggyBank,
@@ -45,7 +29,6 @@ import {
   MoreHorizontal,
   Briefcase,
   Gift,
-  Zap,
   Pencil,
   RotateCcw,
 } from "lucide-react";
@@ -56,51 +39,43 @@ import {
   getTransactionDisplayFields,
 } from "@/lib/transaction-review.js";
 import {
-  type ExchangeAwareTransaction,
   getExpenseOffsetSummary,
   getOffsettableExpenses,
 } from "@/lib/transaction-analysis";
+import type {
+  DialogCategoryOption,
+  DialogTransaction,
+  DialogWorkflow,
+} from "@/components/transactions/transaction-dialogs";
+
+const loadTransactionDialogs = () =>
+  import("@/components/transactions/transaction-dialogs");
+
+const AddTransactionDialog = dynamic(
+  () => loadTransactionDialogs().then((m) => m.AddTransactionDialog),
+  { ssr: false }
+);
+const EditTransactionDialog = dynamic(
+  () => loadTransactionDialogs().then((m) => m.EditTransactionDialog),
+  { ssr: false }
+);
+const DeleteTransactionDialog = dynamic(
+  () => loadTransactionDialogs().then((m) => m.DeleteTransactionDialog),
+  { ssr: false }
+);
 
 const transactionDateFormatter = new Intl.DateTimeFormat("en-IN", {
   day: "numeric",
   month: "short",
   year: "numeric",
 });
-const expenseOptionDateFormatter = new Intl.DateTimeFormat("en-IN", {
-  day: "numeric",
-  month: "short",
-});
 const numberFormatter = new Intl.NumberFormat("en-IN");
 
-interface Transaction {
-  _id: string;
-  exchangeExpenseId?: string;
-  importSource?: string;
-  type: "income" | "expense";
-  amount: number;
-  description: string;
-  category: string;
-  reviewStatus: "needs_category" | "active";
-  paymentMethod: "bank" | "cash" | "splitwise";
-  splitAmount?: number;
-  date: string;
-}
+type Transaction = DialogTransaction;
+type IWorkflow = DialogWorkflow;
+type CategoryOption = DialogCategoryOption;
 
 const TRANSACTIONS_PER_BATCH = 50;
-
-interface IWorkflow {
-  _id: string;
-  userId: string;
-  name: string;
-  type: "income" | "expense";
-  amount?: number;
-  description: string;
-  category: string;
-  paymentMethod: "bank" | "cash" | "splitwise";
-  splitAmount?: number;
-  createdAt: string;
-  updatedAt: string;
-}
 
 const methodConfig = {
   bank: {
@@ -123,7 +98,7 @@ const methodConfig = {
   },
 };
 
-const EXPENSE_CATEGORIES = [
+const EXPENSE_CATEGORIES: CategoryOption[] = [
   { id: "food", label: "Food", icon: Utensils, color: "text-orange-600" },
   { id: "transport", label: "Transport", icon: Car, color: "text-blue-600" },
   { id: "shopping", label: "Shopping", icon: ShoppingBag, color: "text-pink-600" },
@@ -131,20 +106,13 @@ const EXPENSE_CATEGORIES = [
   { id: IGNORED_CATEGORY, label: IGNORED_CATEGORY, icon: MoreHorizontal, color: "text-gray-600" },
 ];
 
-const INCOME_CATEGORIES = [
+const INCOME_CATEGORIES: CategoryOption[] = [
   { id: "salary", label: "Salary", icon: Briefcase, color: "text-emerald-600" },
   { id: "gift", label: "Gift", icon: Gift, color: "text-violet-600" },
   { id: "exchange", label: "Exchange", icon: ArrowRightLeft, color: "text-sky-600" },
   { id: "other", label: "Other", icon: MoreHorizontal, color: "text-gray-600" },
   { id: IGNORED_CATEGORY, label: IGNORED_CATEGORY, icon: MoreHorizontal, color: "text-gray-600" },
 ];
-
-type CategoryOption = {
-  id: string;
-  label: string;
-  icon: typeof MoreHorizontal;
-  color: string;
-};
 
 type UserCategory = {
   _id: string;
@@ -182,16 +150,18 @@ export default function TransactionsPage() {
   const [loadingMore, setLoadingMore] = useState(false);
   const [listError, setListError] = useState("");
   const readRequest = useRef<AbortController | null>(null);
+  const workflowsLoadedRef = useRef(false);
+  const categoriesLoadedRef = useRef(false);
   const [exchangeSnapshot, setExchangeSnapshot] = useState<{ rows: Transaction[]; error?: string } | null>(null);
   const [workflows, setWorkflows] = useState<IWorkflow[]>([]);
   const [userCategories, setUserCategories] = useState<UserCategory[]>([]);
   const [loading, setLoading] = useState(true);
   const [dialogOpen, setDialogOpen] = useState(false);
-  
+
   // Edit dialog state
   const [editDialogOpen, setEditDialogOpen] = useState(false);
   const [editingTransaction, setEditingTransaction] = useState<Transaction | null>(null);
-  
+
   // Delete confirmation state
   const [deleteId, setDeleteId] = useState<string | null>(null);
   const [deleteDescription, setDeleteDescription] = useState("");
@@ -208,7 +178,7 @@ export default function TransactionsPage() {
   const [splitAmount, setSplitAmount] = useState("");
   const [newExchangeExpenseId, setNewExchangeExpenseId] = useState("");
   const [saving, setSaving] = useState(false);
-  
+
   // Edit transaction form (mirrors the add form)
   const [editType, setEditType] = useState<"income" | "expense">("expense");
   const [editAmount, setEditAmount] = useState("");
@@ -227,15 +197,20 @@ export default function TransactionsPage() {
   );
   const isPendingReviewEdit =
     editingTransaction?.reviewStatus === "needs_category";
-  const editCategoryOptions = getCategoriesForType(
-    editType,
-    userCategories
-  ).filter(
-    (category) => !isPendingReviewEdit || category.id !== "exchange"
+  const newCategoryOptions = useMemo(
+    () => getCategoriesForType(newType, userCategories),
+    [newType, userCategories]
+  );
+  const editCategoryOptions = useMemo(
+    () =>
+      getCategoriesForType(editType, userCategories).filter(
+        (category) => !isPendingReviewEdit || category.id !== "exchange"
+      ),
+    [editType, userCategories, isPendingReviewEdit]
   );
   const transactionMap = useMemo(
     () => new Map([...linkedExpenses, ...transactions].map((transaction) => [transaction._id, transaction])),
-    [linkedExpenses, transactions],
+    [linkedExpenses, transactions]
   );
   const showExchangeOptions = dialogOpen && newType === "income" && newCategory === "exchange";
   const showEditExchangeOptions = editDialogOpen && editType === "income" && editCategory === "exchange";
@@ -258,19 +233,22 @@ export default function TransactionsPage() {
   }, [needsExchangeHistory]);
 
   const exchangeExpenseOptions = useMemo(
-    () => showExchangeOptions && exchangeRows ? getOffsettableExpenses(exchangeRows) : [],
-    [exchangeRows, showExchangeOptions],
+    () => (showExchangeOptions && exchangeRows ? getOffsettableExpenses(exchangeRows) : []),
+    [exchangeRows, showExchangeOptions]
   );
   const editExchangeExpenseOptions = useMemo(
-    () => showEditExchangeOptions && exchangeRows ? getOffsettableExpenses(exchangeRows, {
-      includeExpenseId: editExchangeExpenseId,
-      excludeExchangeId: editingTransaction?._id,
-    }) : [],
-    [exchangeRows, showEditExchangeOptions, editExchangeExpenseId, editingTransaction?._id],
+    () =>
+      showEditExchangeOptions && exchangeRows
+        ? getOffsettableExpenses(exchangeRows, {
+            includeExpenseId: editExchangeExpenseId,
+            excludeExchangeId: editingTransaction?._id,
+          })
+        : [],
+    [exchangeRows, showEditExchangeOptions, editExchangeExpenseId, editingTransaction?._id]
   );
   const exchangeMessage = exchangeSnapshot?.error ?? (exchangeRows ? "" : "Loading expenses…");
 
-  const fetchTransactions = useCallback(async (cursor: string | null = null) => {
+  const fetchTransactions = useCallback(async (cursor: string | null = null, usePrefetch = false) => {
     readRequest.current?.abort();
     const controller = new AbortController();
     readRequest.current = controller;
@@ -281,16 +259,29 @@ export default function TransactionsPage() {
       setLoadingMore(false);
     }
     try {
-      const page = await fetchTransactionPage<Transaction>({
-        limit: TRANSACTIONS_PER_BATCH, cursor, signal: controller.signal, includeExchange: true,
-      });
+      const pagePromise =
+        !cursor && usePrefetch
+          ? (consumePrefetchedTransactionPage<Transaction>() ??
+            fetchTransactionPage<Transaction>({
+              limit: TRANSACTIONS_PER_BATCH,
+              cursor,
+              signal: controller.signal,
+              includeExchange: true,
+            }))
+          : fetchTransactionPage<Transaction>({
+              limit: TRANSACTIONS_PER_BATCH,
+              cursor,
+              signal: controller.signal,
+              includeExchange: true,
+            });
+      const page = await pagePromise;
       if (controller.signal.aborted) return;
       setTransactions((current) => {
         if (!cursor) return page.transactions;
         const known = new Set(current.map(({ _id }) => _id));
         return [...current, ...page.transactions.filter(({ _id }) => !known.has(_id))];
       });
-      setLinkedExpenses((current) => cursor ? [...current, ...page.linkedExpenses] : page.linkedExpenses);
+      setLinkedExpenses((current) => (cursor ? [...current, ...page.linkedExpenses] : page.linkedExpenses));
       setNextCursor(page.nextCursor);
     } catch {
       if (!controller.signal.aborted) setListError(cursor ? "Could not load older transactions." : "Could not load transactions.");
@@ -302,43 +293,75 @@ export default function TransactionsPage() {
     }
   }, []);
 
-  const fetchWorkflows = useCallback(async () => {
+  const ensureWorkflowsLoaded = useCallback(async () => {
+    if (workflowsLoadedRef.current) return;
+    workflowsLoadedRef.current = true;
     try {
       const res = await fetch("/api/workflows");
       if (res.ok) {
         const data = await res.json();
         setWorkflows(data.workflows);
       } else {
+        workflowsLoadedRef.current = false;
         const data = await res.json().catch(() => null);
         throw new Error(data?.error || `Failed to fetch workflows (${res.status})`);
       }
     } catch (err) {
+      workflowsLoadedRef.current = false;
       console.error("[Transactions] Error fetching workflows:", err);
     }
   }, []);
 
-  const fetchCategories = useCallback(async () => {
+  const ensureCategoriesLoaded = useCallback(async () => {
+    if (categoriesLoadedRef.current) return;
+    categoriesLoadedRef.current = true;
     try {
       const res = await fetch("/api/categories");
       if (res.ok) {
         const data = await res.json();
         setUserCategories(data.categories ?? []);
+      } else {
+        categoriesLoadedRef.current = false;
       }
     } catch (err) {
+      categoriesLoadedRef.current = false;
       console.error("[Transactions] Error fetching categories:", err);
     }
   }, []);
 
+  const warmDialogAssets = useCallback(() => {
+    void loadTransactionDialogs();
+    void ensureCategoriesLoaded();
+  }, [ensureCategoriesLoaded]);
+
+  const warmAddDialog = useCallback(() => {
+    void loadTransactionDialogs();
+    void ensureWorkflowsLoaded();
+    void ensureCategoriesLoaded();
+  }, [ensureCategoriesLoaded, ensureWorkflowsLoaded]);
+
   const refreshTransactionPage = useCallback(async () => {
-    await fetchTransactions();
+    clearDashboardDataPrefetch();
+    await fetchTransactions(null, false);
   }, [fetchTransactions]);
 
   useEffect(() => {
-    void fetchTransactions();
-    void fetchWorkflows();
-    void fetchCategories();
+    void fetchTransactions(null, true);
     return () => readRequest.current?.abort();
-  }, [fetchCategories, fetchTransactions, fetchWorkflows]);
+  }, [fetchTransactions]);
+
+  useEffect(() => {
+    if (dialogOpen) {
+      void ensureWorkflowsLoaded();
+      void ensureCategoriesLoaded();
+    }
+  }, [dialogOpen, ensureCategoriesLoaded, ensureWorkflowsLoaded]);
+
+  useEffect(() => {
+    if (editDialogOpen) {
+      void ensureCategoriesLoaded();
+    }
+  }, [editDialogOpen, ensureCategoriesLoaded]);
 
   useEffect(() => {
     if (searchParams.get("new") === "true") {
@@ -382,7 +405,7 @@ export default function TransactionsPage() {
     setNewAmount("");
     setNewDescription("");
     setNewCategory("");
-    setCustomCategory(""); 
+    setCustomCategory("");
     setIsSplit(false);
     setSplitAmount("");
     setNewExchangeExpenseId("");
@@ -392,7 +415,7 @@ export default function TransactionsPage() {
     setNewType(workflow.type);
     setNewAmount(workflow.amount ? workflow.amount.toString() : "");
     setNewDescription(workflow.description);
-    
+
     const categoryIdsForType = getCategoriesForType(workflow.type, userCategories).map((c) => c.id);
     if (categoryIdsForType.includes(workflow.category.toLowerCase())) {
       setNewCategory(workflow.category.toLowerCase());
@@ -401,7 +424,7 @@ export default function TransactionsPage() {
       setNewCategory("other");
       setCustomCategory(workflow.category);
     }
-    
+
     setNewMethod(workflow.paymentMethod);
     if (workflow.splitAmount && workflow.splitAmount > 0) {
       setIsSplit(true);
@@ -415,6 +438,7 @@ export default function TransactionsPage() {
 
   // Open edit dialog with transaction data
   const handleEditClick = (txn: Transaction) => {
+    warmDialogAssets();
     setEditingTransaction(txn);
     setEditType(txn.type);
     setEditAmount(txn.amount.toString());
@@ -445,23 +469,6 @@ export default function TransactionsPage() {
       setEditSplitAmount("");
     }
     setEditDialogOpen(true);
-  };
-
-  const formatExpenseOptionLabel = (
-    transaction: Pick<
-      ExchangeAwareTransaction,
-      "_id" | "description" | "category" | "date"
-    >,
-    remainingAmount: number
-  ) => {
-    const display = getTransactionDisplayFields({
-      description: transaction.description,
-      category: transaction.category,
-      reviewStatus: "active",
-    });
-    return `${display.description} • ${display.category} • ${expenseOptionDateFormatter.format(
-      new Date(transaction.date || 0)
-    )} • ₹${remainingAmount.toFixed(2)} left`;
   };
 
   const handleUpdateTransaction = async () => {
@@ -536,12 +543,13 @@ export default function TransactionsPage() {
     setTransactions((current) =>
       current.map((transaction) =>
         transaction._id === editingTransaction._id
-          ? { ...transaction, ...payload } as Transaction
+          ? ({ ...transaction, ...payload } as Transaction)
           : transaction
       )
     );
     setEditDialogOpen(false);
     setEditingTransaction(null);
+    clearDashboardDataPrefetch();
 
     try {
       const res = await fetch(`/api/transactions?id=${editingTransaction._id}`, {
@@ -579,8 +587,7 @@ export default function TransactionsPage() {
 
   const handleAddTransaction = async () => {
     if (!newAmount || !newMethod || loading || loadingMore || (showExchangeOptions && exchangeMessage)) return;
-    
-    // Validate split amount
+
     if (isSplit && Number(splitAmount) >= Number(newAmount)) {
       alert("Split amount must be less than total amount");
       return;
@@ -609,7 +616,7 @@ export default function TransactionsPage() {
 
     setSaving(true);
     const finalCategory = newCategory === "other" && customCategory ? customCategory : newCategory;
-    
+
     const requestId = crypto.randomUUID();
     const linkedExpense = exchangeRows?.find(({ _id }) => _id === newExchangeExpenseId);
     const payload = {
@@ -636,6 +643,7 @@ export default function TransactionsPage() {
     setTransactions((current) => [optimisticTransaction, ...current]);
     resetForm();
     setDialogOpen(false);
+    clearDashboardDataPrefetch();
 
     try {
       const res = await fetch("/api/transactions", {
@@ -676,6 +684,7 @@ export default function TransactionsPage() {
       current.filter((transaction) => transaction._id !== targetId)
     );
     setDeleteId(null);
+    clearDashboardDataPrefetch();
     try {
       const res = await fetch(`/api/transactions?id=${targetId}`, {
         method: "DELETE",
@@ -709,241 +718,19 @@ export default function TransactionsPage() {
             <RotateCcw className="mr-2 size-4" />
             Refresh
           </Button>
-          <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
-            <DialogTrigger
-              render={
-                <Button className="w-full sm:w-auto" onClick={resetForm}>
-                  <Plus className="size-4 mr-1" />
-                  Add Transaction
-                </Button>
-              }
-            />
-          <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-2xl">
-            <DialogHeader>
-              <DialogTitle>Add Transaction</DialogTitle>
-              <DialogDescription>
-                Record a new income or expense transaction.
-              </DialogDescription>
-            </DialogHeader>
-            
-            <div className="space-y-4 pt-2">
-              {/* Quick Workflows */}
-              {workflows.length > 0 && (
-                <div className="pb-3 border-b">
-                  <Label className="text-xs text-muted-foreground mb-2 block">Quick Select from Workflows</Label>
-                  <div className="flex gap-2 flex-wrap">
-                    {workflows.slice(0, 3).map((wf) => (
-                      <button
-                        key={wf._id}
-                        type="button"
-                        onClick={() => applyWorkflow(wf)}
-                        className="flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs transition-all hover:border-primary hover:bg-primary/5"
-                      >
-                        <Zap className="size-3 text-primary" />
-                        {wf.name}
-                      </button>
-                    ))}
-                    {workflows.length > 3 && (
-                      <a
-                        href="/dashboard/workflows"
-                        className="flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
-                      >
-                        +{workflows.length - 3} more
-                      </a>
-                    )}
-                  </div>
-                </div>
-              )}
-
-              {/* Type toggle */}
-              <div className="flex gap-2 p-1 bg-muted rounded-lg">
-                <button
-                  onClick={() => setNewType("expense")}
-                  className={cn(
-                    "flex-1 flex items-center justify-center gap-2 py-2 rounded-md text-sm font-medium transition-all",
-                    newType === "expense" ? "bg-background shadow-sm text-foreground" : "text-muted-foreground hover:bg-background/50"
-                  )}
-                >
-                  <TrendingDown className="size-4 text-red-500" />
-                  Expense
-                </button>
-                <button
-                  onClick={() => setNewType("income")}
-                  className={cn(
-                    "flex-1 flex items-center justify-center gap-2 py-2 rounded-md text-sm font-medium transition-all",
-                    newType === "income" ? "bg-background shadow-sm text-foreground" : "text-muted-foreground hover:bg-background/50"
-                  )}
-                >
-                  <TrendingUp className="size-4 text-green-500" />
-                  Income
-                </button>
-              </div>
-
-              <div className="space-y-2">
-                <Label>Amount</Label>
-                <div className="relative">
-                  <IndianRupee className="absolute left-3 top-2.5 size-4 text-muted-foreground" />
-                  <Input
-                    placeholder="0.00"
-                    type="number"
-                    min="0"
-                    step="any"
-                    className="pl-9 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
-                    value={newAmount}
-                    onChange={(e) => {
-                      const val = e.target.value;
-                      if (val === "" || !isNaN(Number(val)) && Number(val) >= 0) setNewAmount(val);
-                    }}
-                  />
-                </div>
-              </div>
-
-              <div className="space-y-2">
-                <Label>Description (optional)</Label>
-                <Input
-                  placeholder="What was this for?"
-                  value={newDescription}
-                  onChange={(e) => setNewDescription(e.target.value)}
-                />
-              </div>
-
-              <div className="space-y-2">
-                <Label>Category</Label>
-                <div className="grid grid-cols-2 gap-2">
-                  {getCategoriesForType(newType, userCategories).map((cat) => {
-                    const Icon = cat.icon;
-                    return (
-                      <button
-                        key={cat.id}
-                        type="button"
-                        onClick={() => setNewCategory(cat.id)}
-                        className={cn(
-                          "flex items-center gap-2 rounded-lg border-2 px-3 py-2.5 text-sm transition-all",
-                          newCategory === cat.id
-                            ? "border-primary bg-primary/5"
-                            : "border-border hover:border-primary/50"
-                        )}
-                      >
-                        <Icon className={`size-4 ${cat.color}`} />
-                        {cat.label}
-                      </button>
-                    );
-                  })}
-                </div>
-                {newCategory === "other" && (
-                  <Input
-                    placeholder="Enter custom category"
-                    value={customCategory}
-                    onChange={(e) => setCustomCategory(e.target.value)}
-                    className="mt-2"
-                  />
-                )}
-              </div>
-
-              {newType === "income" && newCategory === "exchange" && (
-                <div className="space-y-2">
-                  <Label>Offsets Expense</Label>
-                  <select
-                    className="w-full rounded-md border bg-background px-3 py-2 text-sm"
-                    value={newExchangeExpenseId}
-                    onChange={(event) => setNewExchangeExpenseId(event.target.value)}
-                  >
-                    <option value="">{exchangeMessage || "Select an expense transaction"}</option>
-                    {exchangeExpenseOptions.map(({ transaction, remainingAmount }) => (
-                      <option key={transaction._id} value={transaction._id}>
-                        {formatExpenseOptionLabel(transaction, remainingAmount)}
-                      </option>
-                    ))}
-                  </select>
-                  <p className="text-xs text-muted-foreground">
-                    Exchange income reduces the selected expense in analysis only.
-                  </p>
-                </div>
-              )}
-
-              <div className="space-y-2">
-                <Label>Payment Method</Label>
-                <div className="flex gap-2 flex-wrap">
-                  {profile?.paymentMethods.map((method) => {
-                    const config = methodConfig[method as keyof typeof methodConfig];
-                    const Icon = config.icon;
-                    return (
-                      <button
-                        key={method}
-                        type="button"
-                        onClick={() => setNewMethod(method)}
-                        className={cn(
-                          "flex items-center gap-2 rounded-lg border-2 px-3 py-2 text-sm transition-all",
-                          newMethod === method
-                            ? "border-primary bg-primary/5"
-                            : "border-border hover:border-primary/50"
-                        )}
-                      >
-                        <Icon className={`size-4 ${config.color}`} />
-                        {config.label}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {canSplit && newType === "expense" && (
-                <div className="pt-3 border-t space-y-3">
-                  <div className="flex items-center justify-between">
-                    <Label className="flex items-center gap-2 cursor-pointer">
-                      <ArrowRightLeft className="size-4 text-orange-500" />
-                      Split transaction?
-                    </Label>
-                    <Switch aria-label="Split transaction" checked={isSplit} onCheckedChange={setIsSplit} />
-                  </div>
-
-                  {isSplit && (
-                    <div className="bg-orange-500/5 p-3 rounded-lg space-y-3 border border-orange-200/20">
-                      <p className="text-xs text-muted-foreground">
-                        You paid <span className="font-bold">₹{newAmount || "0"}</span> total.
-                        How much is owed back to you?
-                      </p>
-                      <div className="grid grid-cols-2 gap-3">
-                        <div className="space-y-1.5">
-                          <Label className="text-xs">Owed to you</Label>
-                          <div className="relative">
-                            <IndianRupee className="absolute left-3 top-2.5 size-4 text-orange-500" />
-                            <Input
-                              className="pl-9 border-orange-200/30 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
-                              placeholder="0.00"
-                              type="number"
-                              min="0"
-                              step="any"
-                              value={splitAmount}
-                              onChange={(e) => {
-                                const val = e.target.value;
-                                if (val === "" || (!isNaN(Number(val)) && Number(val) >= 0)) setSplitAmount(val);
-                              }}
-                            />
-                          </div>
-                        </div>
-                        <div className="space-y-1.5">
-                          <Label className="text-xs">Net expense</Label>
-                          <div className="h-10 px-3 flex items-center font-bold text-sm bg-background/50 rounded-md border">
-                            <span className={numberClassName}>₹{(Number(newAmount || 0) - Number(splitAmount || 0)).toFixed(2)}</span>
-                          </div>
-                        </div>
-                      </div>
-                    </div>
-                  )}
-                </div>
-              )}
-
-              <Button
-                className="w-full"
-                onClick={handleAddTransaction}
-                disabled={!newAmount || !newMethod || saving || loading || loadingMore || Boolean(showExchangeOptions && exchangeMessage)}
-              >
-                {saving ? "Adding..." : "Add Transaction"}
-              </Button>
-            </div>
-          </DialogContent>
-          </Dialog>
+          <Button
+            className="w-full sm:w-auto"
+            onMouseEnter={warmAddDialog}
+            onFocus={warmAddDialog}
+            onClick={() => {
+              warmAddDialog();
+              resetForm();
+              setDialogOpen(true);
+            }}
+          >
+            <Plus className="size-4 mr-1" />
+            Add Transaction
+          </Button>
         </div>
       </div>
 
@@ -978,6 +765,7 @@ export default function TransactionsPage() {
               const linkedExpenseDisplay = linkedExpense
                 ? getTransactionDisplayFields(linkedExpense as Transaction)
                 : null;
+              const formattedDate = transactionDateFormatter.format(new Date(txn.date));
               return (
                 <div
                   key={txn._id}
@@ -1026,7 +814,7 @@ export default function TransactionsPage() {
                           </Badge>
                         )}
                         <span className="hidden text-xs text-muted-foreground sm:inline">
-                          {transactionDateFormatter.format(new Date(txn.date))}
+                          {formattedDate}
                         </span>
                       </div>
                     </div>
@@ -1034,7 +822,7 @@ export default function TransactionsPage() {
                   <div className="flex shrink-0 items-start gap-2 sm:items-center">
                     <div className="min-w-[4.5rem] text-right sm:min-w-0">
                         <p className="text-[11px] text-muted-foreground sm:hidden">
-                          {transactionDateFormatter.format(new Date(txn.date))}
+                          {formattedDate}
                         </p>
                         <p
                           className={`flex items-center justify-end gap-0.5 font-semibold ${
@@ -1055,23 +843,26 @@ export default function TransactionsPage() {
                         )}
                     </div>
                     <div className="flex shrink-0 items-center gap-1 self-stretch">
-                      {/* Edit Button */}
                       <Button
                         variant="ghost"
                         size="icon"
                         aria-label="Edit transaction"
                         className="size-8 text-muted-foreground hover:text-primary"
+                        onMouseEnter={warmDialogAssets}
+                        onFocus={warmDialogAssets}
                         onClick={() => handleEditClick(txn)}
                       >
                         <Pencil className="size-3.5" />
                       </Button>
-                      {/* Delete Button (shared AlertDialog below) */}
                       <Button
                         variant="ghost"
                         size="icon"
                         aria-label="Delete transaction"
                         className="size-8 text-muted-foreground hover:text-destructive"
+                        onMouseEnter={() => void loadTransactionDialogs()}
+                        onFocus={() => void loadTransactionDialogs()}
                         onClick={() => {
+                          void loadTransactionDialogs();
                           setDeleteId(txn._id);
                           setDeleteDescription(display.description);
                         }}
@@ -1098,243 +889,93 @@ export default function TransactionsPage() {
         )}
       </Card>
 
-      {/* Shared Delete Confirmation Dialog */}
-      <AlertDialog open={Boolean(deleteId)} onOpenChange={(open) => !open && setDeleteId(null)}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Delete Transaction</AlertDialogTitle>
-            <AlertDialogDescription>
-              Are you sure you want to delete &quot;{deleteDescription}&quot;? This action cannot be undone.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel onClick={() => setDeleteId(null)}>Cancel</AlertDialogCancel>
-            <AlertDialogAction
-              variant="destructive"
-              onClick={handleConfirmDelete}
-              disabled={deleting}
-            >
-              {deleting ? "Deleting..." : "Delete"}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      {dialogOpen && (
+        <AddTransactionDialog
+          open={dialogOpen}
+          onOpenChange={setDialogOpen}
+          workflows={workflows}
+          applyWorkflow={applyWorkflow}
+          newType={newType}
+          setNewType={setNewType}
+          newAmount={newAmount}
+          setNewAmount={setNewAmount}
+          newDescription={newDescription}
+          setNewDescription={setNewDescription}
+          categoryOptions={newCategoryOptions}
+          newCategory={newCategory}
+          setNewCategory={setNewCategory}
+          customCategory={customCategory}
+          setCustomCategory={setCustomCategory}
+          newExchangeExpenseId={newExchangeExpenseId}
+          setNewExchangeExpenseId={setNewExchangeExpenseId}
+          exchangeMessage={exchangeMessage}
+          exchangeExpenseOptions={exchangeExpenseOptions}
+          paymentMethods={profile?.paymentMethods ?? []}
+          newMethod={newMethod}
+          setNewMethod={setNewMethod}
+          canSplit={canSplit}
+          isSplit={isSplit}
+          setIsSplit={setIsSplit}
+          splitAmount={splitAmount}
+          setSplitAmount={setSplitAmount}
+          numberClassName={numberClassName}
+          saving={saving}
+          loading={loading}
+          loadingMore={loadingMore}
+          showExchangeOptions={showExchangeOptions}
+          onSubmit={handleAddTransaction}
+        />
+      )}
 
-      {/* Edit Transaction Dialog */}
-      <Dialog open={editDialogOpen} onOpenChange={(open) => {
-        setEditDialogOpen(open);
-        if (!open) setEditingTransaction(null);
-      }}>
-        <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-2xl">
-          <DialogHeader>
-            <DialogTitle>{isPendingReviewEdit ? "Review Transaction" : "Edit Transaction"}</DialogTitle>
-            <DialogDescription>
-              {isPendingReviewEdit
-                ? "Choose a category. The description is optional."
-                : "Update the transaction details."}
-            </DialogDescription>
-          </DialogHeader>
-          
-          <div className="space-y-4 pt-2">
-            {!isPendingReviewEdit && (
-              <>
-                {/* Type toggle */}
-                <div className="flex gap-2 p-1 bg-muted rounded-lg">
-              <button
-                onClick={() => setEditType("expense")}
-                className={cn(
-                  "flex-1 flex items-center justify-center gap-2 py-2 rounded-md text-sm font-medium transition-all",
-                  editType === "expense" ? "bg-background shadow-sm text-foreground" : "text-muted-foreground hover:bg-background/50"
-                )}
-              >
-                <TrendingDown className="size-4 text-red-500" />
-                Expense
-              </button>
-              <button
-                onClick={() => setEditType("income")}
-                className={cn(
-                  "flex-1 flex items-center justify-center gap-2 py-2 rounded-md text-sm font-medium transition-all",
-                  editType === "income" ? "bg-background shadow-sm text-foreground" : "text-muted-foreground hover:bg-background/50"
-                )}
-              >
-                <TrendingUp className="size-4 text-green-500" />
-                Income
-              </button>
-                </div>
+      {Boolean(deleteId) && (
+        <DeleteTransactionDialog
+          open={Boolean(deleteId)}
+          onCancel={() => setDeleteId(null)}
+          onConfirm={handleConfirmDelete}
+          description={deleteDescription}
+          deleting={deleting}
+        />
+      )}
 
-                <div className="space-y-2">
-                  <Label>Amount</Label>
-                  <div className="relative">
-                <IndianRupee className="absolute left-3 top-2.5 size-4 text-muted-foreground" />
-                <Input
-                  placeholder="0.00"
-                  type="number"
-                  min="0"
-                  step="any"
-                  className="pl-9 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
-                  value={editAmount}
-                  onChange={(e) => {
-                    const val = e.target.value;
-                    if (val === "" || (!isNaN(Number(val)) && Number(val) >= 0)) setEditAmount(val);
-                  }}
-                />
-                  </div>
-                </div>
-              </>
-            )}
-
-            <div className="space-y-2">
-              <Label>Description (optional)</Label>
-              <Input
-                placeholder="What was this for?"
-                value={editDescription}
-                onChange={(e) => setEditDescription(e.target.value)}
-              />
-            </div>
-
-            <div className="space-y-2">
-              <Label>Category</Label>
-              <div className="grid grid-cols-2 gap-2">
-                {editCategoryOptions.map((cat) => {
-                  const Icon = cat.icon;
-                  return (
-                    <button
-                      key={cat.id}
-                      type="button"
-                      onClick={() => setEditCategory(cat.id)}
-                      className={cn(
-                        "flex items-center gap-2 rounded-lg border-2 px-3 py-2.5 text-sm transition-all",
-                        editCategory === cat.id
-                          ? "border-primary bg-primary/5"
-                          : "border-border hover:border-primary/50"
-                      )}
-                    >
-                      <Icon className={`size-4 ${cat.color}`} />
-                      {cat.label}
-                    </button>
-                  );
-                })}
-              </div>
-              {editCategory === "other" && (
-                <Input
-                  placeholder="Enter custom category"
-                  value={editCustomCategory}
-                  onChange={(e) => setEditCustomCategory(e.target.value)}
-                  className="mt-2"
-                />
-              )}
-            </div>
-
-            {!isPendingReviewEdit && editType === "income" && editCategory === "exchange" && (
-              <div className="space-y-2">
-                <Label>Offsets Expense</Label>
-                <select
-                  className="w-full rounded-md border bg-background px-3 py-2 text-sm"
-                  value={editExchangeExpenseId}
-                  onChange={(event) => setEditExchangeExpenseId(event.target.value)}
-                >
-                  <option value="">{exchangeMessage || "Select an expense transaction"}</option>
-                  {editExchangeExpenseOptions.map(({ transaction, remainingAmount }) => (
-                    <option key={transaction._id} value={transaction._id}>
-                      {formatExpenseOptionLabel(transaction, remainingAmount)}
-                    </option>
-                  ))}
-                </select>
-                <p className="text-xs text-muted-foreground">
-                  Choose which expense this exchange income should offset in analysis.
-                </p>
-              </div>
-            )}
-
-            {!isPendingReviewEdit && (
-              <div className="space-y-2">
-              <Label>Payment Method</Label>
-              <div className="flex gap-2 flex-wrap">
-                {profile?.paymentMethods.map((method) => {
-                  const config = methodConfig[method as keyof typeof methodConfig];
-                  const Icon = config.icon;
-                  return (
-                    <button
-                      key={method}
-                      type="button"
-                      onClick={() => setEditMethod(method)}
-                      className={cn(
-                        "flex items-center gap-2 rounded-lg border-2 px-3 py-2 text-sm transition-all",
-                        editMethod === method
-                          ? "border-primary bg-primary/5"
-                          : "border-border hover:border-primary/50"
-                      )}
-                    >
-                      <Icon className={`size-4 ${config.color}`} />
-                      {config.label}
-                    </button>
-                  );
-                })}
-              </div>
-              </div>
-            )}
-
-            {canSplit && !isPendingReviewEdit && editType === "expense" && (
-              <div className="pt-3 border-t space-y-3">
-                <div className="flex items-center justify-between">
-                  <Label className="flex items-center gap-2 cursor-pointer">
-                    <ArrowRightLeft className="size-4 text-orange-500" />
-                    Split transaction?
-                  </Label>
-                  <Switch aria-label="Split transaction" checked={editIsSplit} onCheckedChange={setEditIsSplit} />
-                </div>
-
-                {editIsSplit && (
-                  <div className="bg-orange-500/5 p-3 rounded-lg space-y-3 border border-orange-200/20">
-                    <p className="text-xs text-muted-foreground">
-                      You paid <span className="font-bold">₹{editAmount || "0"}</span> total.
-                      How much is owed back to you?
-                    </p>
-                    <div className="grid grid-cols-2 gap-3">
-                      <div className="space-y-1.5">
-                        <Label className="text-xs">Owed to you</Label>
-                        <div className="relative">
-                          <IndianRupee className="absolute left-3 top-2.5 size-4 text-orange-500" />
-                          <Input
-                            className="pl-9 border-orange-200/30 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
-                            placeholder="0.00"
-                            type="number"
-                            min="0"
-                            step="any"
-                            value={editSplitAmount}
-                            onChange={(e) => {
-                              const val = e.target.value;
-                              if (val === "" || (!isNaN(Number(val)) && Number(val) >= 0)) setEditSplitAmount(val);
-                            }}
-                          />
-                        </div>
-                      </div>
-                      <div className="space-y-1.5">
-                        <Label className="text-xs">Net expense</Label>
-                        <div className="h-10 px-3 flex items-center font-bold text-sm bg-background/50 rounded-md border">
-                          <span className={numberClassName}>₹{(Number(editAmount || 0) - Number(editSplitAmount || 0)).toFixed(2)}</span>
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-                )}
-              </div>
-            )}
-
-            <Button
-              className="w-full"
-              onClick={handleUpdateTransaction}
-              disabled={
-                editSaving || loading || loadingMore || Boolean(showEditExchangeOptions && exchangeMessage) ||
-                !editCategory.trim() ||
-                (!isPendingReviewEdit && (!editAmount || !editMethod))
-              }
-            >
-              {editSaving ? "Saving..." : isPendingReviewEdit ? "Save Review" : "Save Changes"}
-            </Button>
-          </div>
-        </DialogContent>
-      </Dialog>
+      {editDialogOpen && (
+        <EditTransactionDialog
+          open={editDialogOpen}
+          onOpenChange={(open) => {
+            setEditDialogOpen(open);
+            if (!open) setEditingTransaction(null);
+          }}
+          isPendingReviewEdit={isPendingReviewEdit}
+          editType={editType}
+          setEditType={setEditType}
+          editAmount={editAmount}
+          setEditAmount={setEditAmount}
+          editDescription={editDescription}
+          setEditDescription={setEditDescription}
+          categoryOptions={editCategoryOptions}
+          editCategory={editCategory}
+          setEditCategory={setEditCategory}
+          editCustomCategory={editCustomCategory}
+          setEditCustomCategory={setEditCustomCategory}
+          editExchangeExpenseId={editExchangeExpenseId}
+          setEditExchangeExpenseId={setEditExchangeExpenseId}
+          exchangeMessage={exchangeMessage}
+          editExchangeExpenseOptions={editExchangeExpenseOptions}
+          paymentMethods={profile?.paymentMethods ?? []}
+          editMethod={editMethod}
+          setEditMethod={setEditMethod}
+          canSplit={canSplit}
+          editIsSplit={editIsSplit}
+          setEditIsSplit={setEditIsSplit}
+          editSplitAmount={editSplitAmount}
+          setEditSplitAmount={setEditSplitAmount}
+          numberClassName={numberClassName}
+          editSaving={editSaving}
+          loading={loading}
+          loadingMore={loadingMore}
+          showEditExchangeOptions={showEditExchangeOptions}
+          onSubmit={handleUpdateTransaction}
+        />
+      )}
     </div>
   );
 }

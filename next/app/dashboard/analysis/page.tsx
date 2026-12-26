@@ -262,7 +262,7 @@ export default function AnalysisPage() {
   );
 
   const numberClassName = cn(
-    "transition-all duration-200",
+    "transition-[filter] duration-200",
     isStealthMode && "blur-sm select-none"
   );
   const topCategory = analysis.breakdown[0];

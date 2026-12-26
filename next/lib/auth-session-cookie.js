@@ -68,20 +68,39 @@ function tryExtractSessionUserId(rawCookieValue) {
   }
 }
 
+let cachedCookieName = null;
+let cachedCookieString = null;
+let cachedCookieState = null;
+
 export function getSupabaseSessionCookieState(
   cookieString = typeof document !== "undefined" ? document.cookie : ""
 ) {
-  const parts = getAuthCookieEntries(cookieString);
-  if (parts.length === 0) {
-    return { present: false, signature: null, userId: null };
+  const cookieName = getSupabaseAuthCookieName();
+  if (
+    typeof cookieString === "string" &&
+    cookieString === cachedCookieString &&
+    cookieName === cachedCookieName &&
+    cachedCookieState !== null
+  ) {
+    return cachedCookieState;
   }
-
-  parts.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
-  const signature = parts.map((part) => `${part.name}=${part.value}`).join(";");
-  const combinedValue = parts.map((part) => part.value).join("");
-  const userId = tryExtractSessionUserId(combinedValue);
-
-  return { present: true, signature, userId };
+  const parts = getAuthCookieEntries(cookieString);
+  let state;
+  if (parts.length === 0) {
+    state = { present: false, signature: null, userId: null };
+  } else {
+    parts.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+    const signature = parts.map((part) => `${part.name}=${part.value}`).join(";");
+    const combinedValue = parts.map((part) => part.value).join("");
+    const userId = tryExtractSessionUserId(combinedValue);
+    state = { present: true, signature, userId };
+  }
+  if (typeof cookieString === "string") {
+    cachedCookieName = cookieName;
+    cachedCookieString = cookieString;
+    cachedCookieState = state;
+  }
+  return state;
 }
 
 function observeCookieState(state) {

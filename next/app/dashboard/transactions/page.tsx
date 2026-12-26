@@ -17,13 +17,12 @@ import { useUserContext } from "@/context/UserContext";
 import { useStealthMode } from "@/context/StealthContext";
 import { useSearchParams } from "next/navigation";
 import { Card } from "@/components/ui/card";
-import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
+import { Button, buttonVariants } from "@/components/ui/button";
+import { badgeVariants } from "@/components/ui/badge";
 import {
   CreditCard,
   PiggyBank,
   ArrowRightLeft,
-  IndianRupee,
   TrendingUp,
   TrendingDown,
   Plus,
@@ -197,7 +196,7 @@ export default function TransactionsPage() {
   const [editSaving, setEditSaving] = useState(false);
 
   const numberClassName = cn(
-    "transition-all duration-200",
+    "transition-[filter] duration-200",
     isStealthMode && "blur-sm select-none"
   );
   const isPendingReviewEdit =
@@ -893,7 +892,7 @@ export default function TransactionsPage() {
               return (
                 <div
                   key={txn._id}
-                  className="flex items-start gap-3 p-4 transition-colors hover:bg-muted/30 sm:items-center sm:justify-between"
+                  className="flex items-start gap-3 p-4 transition-colors hover:bg-muted/30 [content-visibility:auto] [contain-intrinsic-size:auto_72px] sm:items-center sm:justify-between"
                 >
                   <div className="flex min-w-0 flex-1 items-start gap-3 sm:items-center">
                     <div
@@ -924,18 +923,18 @@ export default function TransactionsPage() {
                         )}
                       </p>
                       <div className="mt-1 flex flex-wrap items-center gap-2 pr-1">
-                        <Badge variant="secondary" className="text-xs">
+                        <span data-slot="badge" className={cn(badgeVariants({ variant: "secondary" }), "text-xs")}>
                           {config.label}
-                        </Badge>
+                        </span>
                         {display.category && display.category !== "General" && (
-                          <Badge variant="outline" className="max-w-full text-xs" title={display.category}>
+                          <span data-slot="badge" className={cn(badgeVariants({ variant: "outline" }), "max-w-full text-xs")} title={display.category}>
                             <span className="truncate">{display.category}</span>
-                          </Badge>
+                          </span>
                         )}
                         {linkedExpenseDisplay && (
-                          <Badge variant="outline" className="max-w-full text-xs" title={`Offsets ${linkedExpenseDisplay.category}`}>
+                          <span data-slot="badge" className={cn(badgeVariants({ variant: "outline" }), "max-w-full text-xs")} title={`Offsets ${linkedExpenseDisplay.category}`}>
                             <span className="truncate">Offsets {linkedExpenseDisplay.category}</span>
-                          </Badge>
+                          </span>
                         )}
                         <span className="hidden text-xs text-muted-foreground sm:inline">
                           {formattedDate}
@@ -949,14 +948,13 @@ export default function TransactionsPage() {
                           {formattedDate}
                         </p>
                         <p
-                          className={`flex items-center justify-end gap-0.5 font-semibold ${
+                          className={`flex items-center justify-end gap-0.5 font-semibold tabular-nums ${
                             txn.type === "income"
                               ? "text-emerald-500"
                               : "text-red-500"
                           }`}
                         >
-                          {txn.type === "income" ? "+" : "-"}
-                          <IndianRupee className="size-3.5" />
+                          {txn.type === "income" ? "+" : "-"}₹
                           <span className={numberClassName}>{numberFormatter.format(txn.amount)}</span>
                         </p>
                         {(txn.splitAmount || 0) > 0 && (
@@ -967,24 +965,24 @@ export default function TransactionsPage() {
                         )}
                     </div>
                     <div className="flex shrink-0 items-center gap-1 self-stretch">
-                      <Button
-                        variant="ghost"
-                        size="icon"
+                      <button
+                        type="button"
+                        data-slot="button"
                         aria-label="Edit transaction"
                         disabled={isOptimistic}
-                        className="size-8 text-muted-foreground hover:text-primary"
+                        className={cn(buttonVariants({ variant: "ghost", size: "icon" }), "size-8 text-muted-foreground hover:text-primary")}
                         onMouseEnter={warmDialogAssets}
                         onFocus={warmDialogAssets}
                         onClick={() => handleEditClick(txn)}
                       >
                         <Pencil className="size-3.5" />
-                      </Button>
-                      <Button
-                        variant="ghost"
-                        size="icon"
+                      </button>
+                      <button
+                        type="button"
+                        data-slot="button"
                         aria-label="Delete transaction"
                         disabled={isOptimistic}
-                        className="size-8 text-muted-foreground hover:text-destructive"
+                        className={cn(buttonVariants({ variant: "ghost", size: "icon" }), "size-8 text-muted-foreground hover:text-destructive")}
                         onMouseEnter={() => void loadTransactionDialogs()}
                         onFocus={() => void loadTransactionDialogs()}
                         onClick={() => {
@@ -995,7 +993,7 @@ export default function TransactionsPage() {
                         }}
                       >
                         <Trash2 className="size-3.5" />
-                      </Button>
+                      </button>
                     </div>
                   </div>
                 </div>

@@ -88,7 +88,7 @@ export function AppSidebar() {
     <Sidebar collapsible="icon" className="border-r shadow-sm">
       {/* Header - Left aligned, no subtitle */}
       <SidebarHeader className="px-4 py-4">
-        <div className="flex items-center gap-3 transition-all duration-300 group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:px-0">
+        <div className="flex items-center gap-3 transition-colors duration-150 group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:px-0">
           <div className="flex aspect-square size-9 items-center justify-center rounded-xl bg-primary text-primary-foreground shadow-lg shadow-primary/20 flex-shrink-0">
             <LogoIcon className="size-5" />
           </div>
@@ -126,7 +126,7 @@ export function AppSidebar() {
                         isActive={isActive}
                         data-tutorial-target={item.tutorialTarget}
                         className={cn(
-                          "w-full transition-all duration-300 group-data-[collapsible=icon]:justify-center",
+                          "w-full transition-colors duration-150 group-data-[collapsible=icon]:justify-center",
                           itemStateClasses
                         )}
                       >
@@ -155,7 +155,7 @@ export function AppSidebar() {
               onClick={toggleTheme}
               tooltip={theme === "light" ? "Dark Mode" : "Light Mode"}
               data-tutorial-target="tutorial-theme-toggle"
-              className="w-full group-data-[collapsible=icon]:justify-center transition-all duration-300 hover:bg-accent hover:text-foreground"
+              className="w-full group-data-[collapsible=icon]:justify-center transition-colors duration-150 hover:bg-accent hover:text-foreground"
             >
               <div className="flex items-center justify-center w-5">
                 {theme === "light" ? <Moon className="size-5" /> : <Sun className="size-5" />}
@@ -174,7 +174,7 @@ export function AppSidebar() {
                 isActive={isProfileActive}
                 data-tutorial-target="tutorial-nav-profile"
                 className={cn(
-                  "w-full group-data-[collapsible=icon]:justify-center transition-all duration-300",
+                  "w-full group-data-[collapsible=icon]:justify-center transition-colors duration-150",
                   isProfileActive
                     ? "bg-primary text-primary-foreground font-semibold shadow-lg shadow-primary/20 translate-x-1 ring-1 ring-primary/25 dark:bg-accent dark:text-foreground dark:hover:bg-secondary dark:ring-border dark:shadow-[0_12px_24px_-16px_rgba(0,0,0,0.8)]"
                     : "text-muted-foreground hover:text-foreground hover:bg-accent"
@@ -199,7 +199,7 @@ export function AppSidebar() {
             <SidebarMenuButton
               onClick={handleSignOut}
               tooltip="Sign Out"
-              className="w-full text-destructive hover:text-destructive hover:bg-destructive/10 group-data-[collapsible=icon]:justify-center transition-all duration-300"
+              className="w-full text-destructive hover:text-destructive hover:bg-destructive/10 group-data-[collapsible=icon]:justify-center transition-colors duration-150"
             >
               <div className="flex items-center justify-center w-5">
                 <LogOut className="size-5" />

@@ -17,16 +17,40 @@ import {
 } from "@/lib/db";
 
 
+const ALERT_SCAN_BATCH_SIZE = 25;
+
 async function loadLatestBalanceAlert(db: typeof sql, key: Cipher, userId: string) {
-  const metadata = await db<(TransactionRow & { transaction_date: string })[]>`
-    select entry.*, entry.date::text as transaction_date
-    from transactions entry
-    join balances bank on bank.user_id = entry.user_id and bank.payment_method = 'bank'
-    where entry.user_id = ${userId} and entry.deleted_at is null and entry.date > bank.opening_at
-    order by entry.date desc, entry.created_at desc, entry.id desc
+  const [hasPending] = await db`
+    select 1 from balance_reconciliation_alerts
+    where user_id = ${userId} and status = 'pending' limit 1
   `;
-  const latest = (await hydrate(db, key, "transactions", userId, metadata))
-    .find((row) => row.payment_method === "bank" && row.imported_bank_balance != null);
+  if (!hasPending) return undefined;
+
+  let cursor: { date: string; createdAt: string; id: string } | null = null;
+  let latest: (TransactionRow & { transaction_date: string }) | undefined;
+
+  while (!latest) {
+    const metadata: (TransactionRow & { transaction_date: string; cursor_created_at: string })[] = await db`
+      select entry.*, entry.date::text as transaction_date, entry.created_at::text as cursor_created_at
+      from transactions entry
+      join balances bank on bank.user_id = entry.user_id and bank.payment_method = 'bank'
+      where entry.user_id = ${userId} and entry.deleted_at is null and entry.date > bank.opening_at
+        ${cursor ? db`and (entry.date, entry.created_at, entry.id) < (${cursor.date}::text::timestamptz, ${cursor.createdAt}::text::timestamptz, ${cursor.id}::uuid)` : db``}
+      order by entry.date desc, entry.created_at desc, entry.id desc
+      limit ${ALERT_SCAN_BATCH_SIZE}
+    `;
+    if (!metadata.length) break;
+    const hydrated = await hydrate(db, key, "transactions", userId, metadata);
+    const match = hydrated.find((row) => row.payment_method === "bank" && row.imported_bank_balance != null);
+    if (match) {
+      latest = match;
+      break;
+    }
+    if (metadata.length < ALERT_SCAN_BATCH_SIZE) break;
+    const last = metadata[metadata.length - 1];
+    cursor = { date: last.transaction_date, createdAt: last.cursor_created_at, id: last.id };
+  }
+
   if (!latest) return undefined;
   const rows = await db<BalanceReconciliationAlertRow[]>`
     select * from balance_reconciliation_alerts

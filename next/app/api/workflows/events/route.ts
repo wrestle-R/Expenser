@@ -28,6 +28,7 @@ export async function GET(req: Request) {
         and (s.due at time zone (s.schedule->>'timeZone'))::time=(s.schedule->>'time')::time
       order by s.due,s.id
     `;
+      if (!events.length) return [];
       const workflowIds = [...new Set(events.map((event) => event.workflowId))];
       const transactionIds = [...new Set(events.flatMap((event) => event.transactionId ? [event.transactionId] : []))];
       const workflows = await hydrate(db, key, "workflows", user.userId,

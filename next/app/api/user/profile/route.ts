@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { financialWrite, hydrate } from "@/lib/financial-db";
+import { financialRead, financialWrite, hydrate } from "@/lib/financial-db";
 import { storeFinancialRows } from "@/lib/financial-records.mjs";
 import {
   ensureEncryptedBalances, readEncryptedBalances, rebaseEncryptedBalance, refreshEncryptedBalances,
@@ -8,6 +8,7 @@ import { getAuthenticatedUser } from "@/lib/auth";
 import { getApiErrorResponse } from "@/lib/api-errors";
 import {
   mapUserRow,
+  type BalanceRow,
   type PaymentMethod,
   type UserRow,
 } from "@/lib/db";
@@ -60,6 +61,24 @@ export async function GET(req: Request) {
     }
 
     const userId = authUser.userId;
+    const existingProfile = await financialRead(async (db, key) => {
+      const rows = await db<UserRow[]>`select * from users where user_id = ${userId}`;
+      if (!rows.length) return null;
+      const rawMethods = rows[0].payment_methods ?? [];
+      const methods = withDefaultPaymentMethod(rawMethods);
+      if (methods.join("|") !== rawMethods.join("|")) return null;
+      const balances = await db<BalanceRow[]>`
+        select * from public.balances where user_id = ${userId} order by payment_method
+      `;
+      if (balances.length !== PAYMENT_METHODS.length) return null;
+      const [user] = await hydrate(db, key, "users", userId, rows);
+      const hydratedBalances = await hydrate(db, key, "balances", userId, balances);
+      return mapUserRow(user, hydratedBalances);
+    });
+    if (existingProfile) {
+      return NextResponse.json({ profile: existingProfile });
+    }
+
     return await financialWrite(userId, async (db, key) => {
       const [created] = await db<UserRow[]>`
         insert into users (user_id, email, payment_methods) values (${userId}, ${authUser.email}, ${["bank"]})

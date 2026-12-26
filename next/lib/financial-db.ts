@@ -4,15 +4,22 @@ import { assertEncryptedStorageReady, hydrateFinancialRows, lockFinancialOwner, 
 
 export type Cipher = ReturnType<typeof loadFinancialCipher>;
 let cipher: Cipher | undefined;
+const verifiedStorageClients = new WeakSet<object>();
 
 export function financialCipher() {
   return cipher ??= loadFinancialCipher();
 }
 
+async function ensureStorageReady(tx: unknown) {
+  if (verifiedStorageClients.has(sql)) return;
+  await assertEncryptedStorageReady(tx);
+  verifiedStorageClients.add(sql);
+}
+
 export async function financialWrite<T>(ownerId: string, work: (db: typeof sql, key: Cipher) => Promise<T>) {
   const key = financialCipher();
   return sql.begin(async (tx) => {
-    await assertEncryptedStorageReady(tx);
+    await ensureStorageReady(tx);
     await markEncryptedWriter(tx);
     await lockFinancialOwner(tx, ownerId);
     return work(tx as unknown as typeof sql, key);
@@ -30,7 +37,7 @@ export async function hydrate<T extends { user_id: string }>(
 export async function financialRead<T>(work: (db: typeof sql, key: Cipher) => Promise<T>) {
   const key = financialCipher();
   return sql.begin("isolation level repeatable read read only", async (tx) => {
-    await assertEncryptedStorageReady(tx);
+    await ensureStorageReady(tx);
     return work(tx as unknown as typeof sql, key);
   }) as Promise<T>;
 }

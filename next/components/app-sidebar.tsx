@@ -116,29 +116,30 @@ export function AppSidebar() {
                   pathname !== "/dashboard/transactions";
                 return (
                   <SidebarMenuItem key={item.title}>
-                    <AuthNavLink
-                      href={item.url}
-                      prefetch={retainMobileTxPrefetch ? "auto" : false}
-                      className="w-full"
+                    <SidebarMenuButton
+                      tooltip={item.title}
+                      isActive={isActive}
+                      data-tutorial-target={item.tutorialTarget}
+                      render={
+                        <AuthNavLink
+                          href={item.url}
+                          prefetch={retainMobileTxPrefetch ? "auto" : false}
+                          aria-current={isActive ? "page" : undefined}
+                        />
+                      }
+                      className={cn(
+                        "w-full transition-colors duration-150 group-data-[collapsible=icon]:justify-center",
+                        itemStateClasses
+                      )}
                     >
-                      <SidebarMenuButton
-                        tooltip={item.title}
-                        isActive={isActive}
-                        data-tutorial-target={item.tutorialTarget}
-                        className={cn(
-                          "w-full transition-colors duration-150 group-data-[collapsible=icon]:justify-center",
-                          itemStateClasses
-                        )}
-                      >
-                        <div className="flex items-center justify-center w-5">
-                          <Icon className="size-5 transition-transform duration-300 group-hover/menu-button:scale-110" />
-                        </div>
-                        <span className="group-data-[collapsible=icon]:hidden ml-3">{item.title}</span>
-                        {isActive && !pathname.includes("profile") && (
-                           <div className="absolute left-0 w-1 h-2/3 bg-white rounded-r-full group-data-[collapsible=icon]:hidden" />
-                        )}
-                      </SidebarMenuButton>
-                    </AuthNavLink>
+                      <div className="flex items-center justify-center w-5">
+                        <Icon className="size-5 transition-transform duration-300 group-hover/menu-button:scale-110" />
+                      </div>
+                      <span className="group-data-[collapsible=icon]:hidden ml-3">{item.title}</span>
+                      {isActive && !pathname.includes("profile") && (
+                         <div className="absolute left-0 w-1 h-2/3 bg-white rounded-r-full group-data-[collapsible=icon]:hidden" />
+                      )}
+                    </SidebarMenuButton>
                   </SidebarMenuItem>
                 );
               })}
@@ -168,30 +169,34 @@ export function AppSidebar() {
 
           {/* Profile */}
           <SidebarMenuItem>
-            <AuthNavLink href="/dashboard/profile" className="w-full">
-              <SidebarMenuButton
-                tooltip="Profile"
-                isActive={isProfileActive}
-                data-tutorial-target="tutorial-nav-profile"
-                className={cn(
-                  "w-full group-data-[collapsible=icon]:justify-center transition-colors duration-150",
-                  isProfileActive
-                    ? "bg-primary text-primary-foreground font-semibold shadow-lg shadow-primary/20 translate-x-1 ring-1 ring-primary/25 dark:bg-accent dark:text-foreground dark:hover:bg-secondary dark:ring-border dark:shadow-[0_12px_24px_-16px_rgba(0,0,0,0.8)]"
-                    : "text-muted-foreground hover:text-foreground hover:bg-accent"
-                )}
-              >
-                <div className="flex items-center justify-center w-5">
-                  <Avatar className={cn("size-6 shadow-sm ring-1", isProfileActive ? "ring-white/20" : "ring-border/50")}>
-                    <AvatarFallback className={cn("bg-primary/10", isProfileActive ? "bg-white/20 text-white" : "text-primary")}>
-                      <UserRound className="size-3.5" />
-                    </AvatarFallback>
-                  </Avatar>
-                </div>
-                <span className="truncate group-data-[collapsible=icon]:hidden ml-3">
-                  {profile?.name || "Profile"}
-                </span>
-              </SidebarMenuButton>
-            </AuthNavLink>
+            <SidebarMenuButton
+              tooltip="Profile"
+              isActive={isProfileActive}
+              data-tutorial-target="tutorial-nav-profile"
+              render={
+                <AuthNavLink
+                  href="/dashboard/profile"
+                  aria-current={isProfileActive ? "page" : undefined}
+                />
+              }
+              className={cn(
+                "w-full group-data-[collapsible=icon]:justify-center transition-colors duration-150",
+                isProfileActive
+                  ? "bg-primary text-primary-foreground font-semibold shadow-lg shadow-primary/20 translate-x-1 ring-1 ring-primary/25 dark:bg-accent dark:text-foreground dark:hover:bg-secondary dark:ring-border dark:shadow-[0_12px_24px_-16px_rgba(0,0,0,0.8)]"
+                  : "text-muted-foreground hover:text-foreground hover:bg-accent"
+              )}
+            >
+              <div className="flex items-center justify-center w-5">
+                <Avatar className={cn("size-6 shadow-sm ring-1", isProfileActive ? "ring-white/20" : "ring-border/50")}>
+                  <AvatarFallback className={cn("bg-primary/10", isProfileActive ? "bg-white/20 text-white" : "text-primary")}>
+                    <UserRound className="size-3.5" />
+                  </AvatarFallback>
+                </Avatar>
+              </div>
+              <span className="truncate group-data-[collapsible=icon]:hidden ml-3">
+                {profile?.name || "Profile"}
+              </span>
+            </SidebarMenuButton>
           </SidebarMenuItem>
 
           {/* Sign Out */}

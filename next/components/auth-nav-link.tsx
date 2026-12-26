@@ -4,20 +4,44 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import React, { useCallback, useEffect, useRef } from "react";
 import { AUTH_CHANGE_EVENT } from "@/context/UserContext";
-import {
-  clearAuthPrefetchCache,
-  shouldPrefetchAuthRoute,
-} from "@/lib/auth-nav-prefetch.js";
 
 const INTENT_DWELL_MS = 60;
+const INTENT_PREFETCH_TTL_MS = 30_000;
+const MAX_CACHE_ENTRIES = 64;
 const intentPrefetchCache = new Map<string, number>();
 
 type AuthNavLinkProps = React.ComponentPropsWithoutRef<typeof Link>;
 
+function normalizeInternalTarget(
+  href: AuthNavLinkProps["href"]
+): string | null {
+  if (typeof window === "undefined" || !href) return null;
+  let raw = "";
+  if (typeof href === "string") {
+    raw = href.trim();
+  } else if (typeof href.pathname === "string") {
+    const params = new URLSearchParams();
+    if (href.query && typeof href.query === "object") {
+      for (const [k, v] of Object.entries(href.query)) {
+        if (v !== undefined && v !== null) params.set(k, String(v));
+      }
+    }
+    const qs = params.toString();
+    raw = qs ? `${href.pathname}?${qs}` : href.pathname;
+  }
+  if (!raw || raw.startsWith("#")) return null;
+  try {
+    const url = new URL(raw, window.location.origin);
+    if (url.origin !== window.location.origin) return null;
+    return `${url.pathname}${url.search}`;
+  } catch {
+    return null;
+  }
+}
+
 /**
- * Authenticated navigation Link that disables Next.js speculative viewport
- * prefetching (preventing per-link proxy auth fanout on mount) and performs
- * dwell-debounced, deduplicated intent prefetching on pointer/keyboard/touch.
+ * Authenticated navigation Link that disables speculative viewport prefetch
+ * by default and triggers dwell-debounced, deduplicated intent prefetch.
  */
 export const AuthNavLink = React.forwardRef<HTMLAnchorElement, AuthNavLinkProps>(
   function AuthNavLink(
@@ -39,7 +63,7 @@ export const AuthNavLink = React.forwardRef<HTMLAnchorElement, AuthNavLinkProps>
     const pathname = usePathname();
     const dwellTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-    const cancelPendingPrefetch = useCallback(() => {
+    const cancelPending = useCallback(() => {
       if (dwellTimerRef.current !== null) {
         clearTimeout(dwellTimerRef.current);
         dwellTimerRef.current = null;
@@ -48,111 +72,84 @@ export const AuthNavLink = React.forwardRef<HTMLAnchorElement, AuthNavLinkProps>
 
     useEffect(() => {
       const clear = () => {
-        cancelPendingPrefetch();
-        clearAuthPrefetchCache(intentPrefetchCache);
+        cancelPending();
+        intentPrefetchCache.clear();
       };
       window.addEventListener(AUTH_CHANGE_EVENT, clear);
       return () => {
-        cancelPendingPrefetch();
+        cancelPending();
         window.removeEventListener(AUTH_CHANGE_EVENT, clear);
       };
-    }, [cancelPendingPrefetch]);
-
-    const triggerIntentPrefetch = useCallback(() => {
-      if (prefetch === true || typeof window === "undefined") {
-        return;
-      }
-      const currentUrl = `${pathname ?? ""}${window.location.search}`;
-      const decision = shouldPrefetchAuthRoute({
-        href,
-        currentUrl,
-        origin: window.location.origin,
-        cache: intentPrefetchCache,
-      });
-      if (!decision.prefetch || !decision.href) {
-        return;
-      }
-      try {
-        router.prefetch(decision.href);
-      } catch {
-        // Ignore router prefetch errors if navigation/unmount races.
-      }
-    }, [href, pathname, prefetch, router]);
+    }, [cancelPending]);
 
     const scheduleIntentPrefetch = useCallback(() => {
-      if (prefetch === true) {
-        return;
-      }
-      cancelPendingPrefetch();
+      if (prefetch !== false) return;
+      cancelPending();
       dwellTimerRef.current = setTimeout(() => {
         dwellTimerRef.current = null;
-        triggerIntentPrefetch();
+        const target = normalizeInternalTarget(href);
+        if (!target) return;
+        const current = `${pathname ?? ""}${window.location.search}`;
+        if (target === current) return;
+        const now = Date.now();
+        const prev = intentPrefetchCache.get(target);
+        if (typeof prev === "number" && now - prev < INTENT_PREFETCH_TTL_MS) {
+          return;
+        }
+        if (
+          intentPrefetchCache.size >= MAX_CACHE_ENTRIES &&
+          !intentPrefetchCache.has(target)
+        ) {
+          intentPrefetchCache.clear();
+        }
+        intentPrefetchCache.set(target, now);
+        try {
+          router.prefetch(target);
+        } catch {
+          // Ignore prefetch race during unmount or navigation.
+        }
       }, INTENT_DWELL_MS);
-    }, [cancelPendingPrefetch, prefetch, triggerIntentPrefetch]);
-
-    const handleClick: React.MouseEventHandler<HTMLAnchorElement> = (event) => {
-      cancelPendingPrefetch();
-      onClick?.(event);
-    };
-
-    const handleMouseEnter: React.MouseEventHandler<HTMLAnchorElement> = (
-      event
-    ) => {
-      onMouseEnter?.(event);
-      scheduleIntentPrefetch();
-    };
-
-    const handleMouseLeave: React.MouseEventHandler<HTMLAnchorElement> = (
-      event
-    ) => {
-      cancelPendingPrefetch();
-      onMouseLeave?.(event);
-    };
-
-    const handleTouchStart: React.TouchEventHandler<HTMLAnchorElement> = (
-      event
-    ) => {
-      onTouchStart?.(event);
-      scheduleIntentPrefetch();
-    };
-
-    const handleTouchCancel: React.TouchEventHandler<HTMLAnchorElement> = (
-      event
-    ) => {
-      cancelPendingPrefetch();
-      onTouchCancel?.(event);
-    };
-
-    const handleFocus: React.FocusEventHandler<HTMLAnchorElement> = (event) => {
-      onFocus?.(event);
-      let isKeyboardFocus = true;
-      try {
-        isKeyboardFocus = event.currentTarget.matches(":focus-visible");
-      } catch {
-        isKeyboardFocus = true;
-      }
-      if (isKeyboardFocus) {
-        scheduleIntentPrefetch();
-      }
-    };
-
-    const handleBlur: React.FocusEventHandler<HTMLAnchorElement> = (event) => {
-      cancelPendingPrefetch();
-      onBlur?.(event);
-    };
+    }, [cancelPending, href, pathname, prefetch, router]);
 
     return (
       <Link
         ref={ref}
         href={href}
         prefetch={prefetch}
-        onClick={handleClick}
-        onMouseEnter={handleMouseEnter}
-        onMouseLeave={handleMouseLeave}
-        onTouchStart={handleTouchStart}
-        onTouchCancel={handleTouchCancel}
-        onFocus={handleFocus}
-        onBlur={handleBlur}
+        onClick={(event) => {
+          cancelPending();
+          onClick?.(event);
+        }}
+        onMouseEnter={(event) => {
+          onMouseEnter?.(event);
+          scheduleIntentPrefetch();
+        }}
+        onMouseLeave={(event) => {
+          cancelPending();
+          onMouseLeave?.(event);
+        }}
+        onTouchStart={(event) => {
+          onTouchStart?.(event);
+          scheduleIntentPrefetch();
+        }}
+        onTouchCancel={(event) => {
+          cancelPending();
+          onTouchCancel?.(event);
+        }}
+        onFocus={(event) => {
+          onFocus?.(event);
+          let keyboardFocus = true;
+          try {
+            keyboardFocus = event.currentTarget.matches(":focus-visible");
+          } catch {
+            keyboardFocus = true;
+          }
+          if (keyboardFocus) scheduleIntentPrefetch();
+        }}
+        onBlur={(event) => {
+          cancelPending();
+          onBlur?.(event);
+        }}
         {...props}
       />
     );

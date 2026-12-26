@@ -61,7 +61,7 @@ export function AppSidebar() {
   const router = useRouter();
   const pathname = usePathname();
   const { theme, toggleTheme } = useTheme();
-  const { isMobile, setOpenMobile } = useSidebar();
+  const { isMobile, openMobile, setOpenMobile } = useSidebar();
 
   useEffect(() => {
     if (isMobile) {
@@ -104,9 +104,18 @@ export function AppSidebar() {
                 const itemStateClasses = isActive
                   ? "bg-primary text-primary-foreground hover:bg-primary/90 hover:text-primary-foreground font-semibold shadow-lg shadow-primary/20 translate-x-1 ring-1 ring-primary/25 dark:bg-accent dark:text-foreground dark:hover:bg-secondary dark:hover:text-foreground dark:ring-border dark:shadow-[0_12px_24px_-16px_rgba(0,0,0,0.8)]"
                   : "text-muted-foreground hover:text-foreground hover:bg-accent/50";
+                const retainMobileTxPrefetch =
+                  isMobile &&
+                  openMobile &&
+                  item.url === "/dashboard/transactions" &&
+                  pathname !== "/dashboard/transactions";
                 return (
                   <SidebarMenuItem key={item.title}>
-                    <AuthNavLink href={item.url} className="w-full">
+                    <AuthNavLink
+                      href={item.url}
+                      prefetch={retainMobileTxPrefetch ? "auto" : false}
+                      className="w-full"
+                    >
                       <SidebarMenuButton
                         tooltip={item.title}
                         isActive={isActive}

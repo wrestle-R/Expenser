@@ -17,7 +17,7 @@ import {
   TrendingDown,
   Plus,
 } from "lucide-react";
-import Link from "next/link";
+import { AuthNavLink } from "@/components/auth-nav-link";
 import { cn } from "@/lib/utils";
 import { getTransactionDisplayFields } from "@/lib/transaction-review.js";
 
@@ -119,7 +119,7 @@ export default function DashboardPage() {
             Here&apos;s your financial overview
           </p>
         </div>
-        <Button render={<Link href="/dashboard/transactions?new=true" />} nativeButton={false}>
+        <Button render={<AuthNavLink href="/dashboard/transactions?new=true" />} nativeButton={false}>
             <Plus className="size-4 mr-1" />
             Add Transaction
         </Button>
@@ -174,7 +174,7 @@ export default function DashboardPage() {
       <div>
         <div className="flex items-center justify-between mb-4">
           <h2 className="text-lg font-semibold">Recent Transactions</h2>
-          <Button variant="ghost" size="sm" render={<Link href="/dashboard/transactions" />} nativeButton={false}>View All</Button>
+          <Button variant="ghost" size="sm" render={<AuthNavLink href="/dashboard/transactions" />} nativeButton={false}>View All</Button>
         </div>
         <Card className="rounded-[1.4rem]">
           {loadingTxns ? (
@@ -186,7 +186,7 @@ export default function DashboardPage() {
           ) : recentTransactions.length === 0 ? (
             <div className="p-6 text-center text-muted-foreground">
               <p>No transactions yet.</p>
-              <Button className="mt-3" size="sm" render={<Link href="/dashboard/transactions?new=true" />} nativeButton={false}>
+              <Button className="mt-3" size="sm" render={<AuthNavLink href="/dashboard/transactions?new=true" />} nativeButton={false}>
                   Add your first transaction
               </Button>
             </div>

@@ -21,7 +21,7 @@ import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Separator } from "@/components/ui/separator";
 import { AUTH_CHANGE_EVENT, useUserContext } from "@/context/UserContext";
 import { cn } from "@/lib/utils";
-import Link from "next/link";
+import { AuthNavLink } from "@/components/auth-nav-link";
 
 const navItems = [
   {
@@ -106,7 +106,7 @@ export function AppSidebar() {
                   : "text-muted-foreground hover:text-foreground hover:bg-accent/50";
                 return (
                   <SidebarMenuItem key={item.title}>
-                    <Link href={item.url} className="w-full">
+                    <AuthNavLink href={item.url} className="w-full">
                       <SidebarMenuButton
                         tooltip={item.title}
                         isActive={isActive}
@@ -124,7 +124,7 @@ export function AppSidebar() {
                            <div className="absolute left-0 w-1 h-2/3 bg-white rounded-r-full group-data-[collapsible=icon]:hidden" />
                         )}
                       </SidebarMenuButton>
-                    </Link>
+                    </AuthNavLink>
                   </SidebarMenuItem>
                 );
               })}
@@ -154,7 +154,7 @@ export function AppSidebar() {
 
           {/* Profile */}
           <SidebarMenuItem>
-            <Link href="/dashboard/profile" className="w-full">
+            <AuthNavLink href="/dashboard/profile" className="w-full">
               <SidebarMenuButton
                 tooltip="Profile"
                 isActive={isProfileActive}
@@ -177,7 +177,7 @@ export function AppSidebar() {
                   {profile?.name || "Profile"}
                 </span>
               </SidebarMenuButton>
-            </Link>
+            </AuthNavLink>
           </SidebarMenuItem>
 
           {/* Sign Out */}

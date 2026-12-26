@@ -29,6 +29,7 @@ internal class LocalRecordCache {
     // A full bucket supersedes any partial lookups for the same owner and bucket.
     private val partialRows = HashMap<Pair<String, String>, MutableMap<String, String?>>()
     private val bucketCache = HashMap<Pair<String, String>, LinkedHashMap<String, String>>()
+    private val bucketValueSnapshots = HashMap<Pair<String, String>, List<String>>()
     private var editsVersion = 0L
     private val editsCache = HashMap<Pair<String, String?>, List<CachedEdit>>()
     private val activeTx = ThreadLocal<TxMutations?>()
@@ -84,6 +85,7 @@ internal class LocalRecordCache {
     private fun applyMutations(tx: TxMutations) {
         for (bucketKey in tx.touchedBuckets) {
             bucketVersions[bucketKey] = (bucketVersions[bucketKey] ?: 0L) + 1L
+            bucketValueSnapshots.remove(bucketKey)
         }
         for (key in tx.erased) {
             val bucket = key.bucketKey
@@ -123,23 +125,6 @@ internal class LocalRecordCache {
         return raw
     }
 
-    fun getBucket(owner: String, bucket: String, load: () -> LinkedHashMap<String, String>): LinkedHashMap<String, String> {
-        if (inTransaction() || !isCacheable(owner, bucket)) return load()
-        val bucketKey = owner to bucket
-        val versionBefore = synchronized(lock) {
-            bucketCache[bucketKey]?.let { return LinkedHashMap(it) }
-            bucketVersions[bucketKey] ?: 0L
-        }
-        val rows = load()
-        if (!inTransaction()) synchronized(lock) {
-            if ((bucketVersions[bucketKey] ?: 0L) == versionBefore) {
-                bucketCache[bucketKey] = LinkedHashMap(rows)
-                partialRows.remove(bucketKey)
-            }
-        }
-        return rows
-    }
-
     fun <T> mapBucket(
         owner: String,
         bucket: String,
@@ -152,7 +137,11 @@ internal class LocalRecordCache {
         var versionBefore = 0L
         synchronized(lock) {
             val rows = bucketCache[bucketKey]
-            if (rows != null) cachedValues = rows.values.toList()
+            if (rows != null) {
+                cachedValues = bucketValueSnapshots[bucketKey] ?: rows.values.toList().also {
+                    bucketValueSnapshots[bucketKey] = it
+                }
+            }
             versionBefore = bucketVersions[bucketKey] ?: 0L
         }
         cachedValues?.let { return it.map(mapRow) }

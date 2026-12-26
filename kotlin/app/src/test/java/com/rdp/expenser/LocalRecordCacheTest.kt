@@ -2,6 +2,8 @@ package com.rdp.expenser
 
 import org.junit.Assert.*
 import org.junit.Test
+import java.util.concurrent.FutureTask
+import java.util.concurrent.TimeUnit
 
 /** Pure-JVM regression suite validating LocalRecordCache against SQLite rowid and tx semantics. */
 class LocalRecordCacheTest {
@@ -99,8 +101,8 @@ class LocalRecordCacheTest {
                 table[Key(owner, bucket, id)]?.value
             }
 
-        fun list(owner: String, bucket: String): LinkedHashMap<String, String> =
-            cache.getBucket(owner, bucket) { rawList(owner, bucket) }
+        fun list(owner: String, bucket: String): List<String> =
+            cache.mapBucket(owner, bucket, { rawList(owner, bucket) }) { it }
 
         fun idSet(owner: String, bucket: String): Set<String> =
             cache.getIdSet(owner, bucket) {
@@ -119,6 +121,9 @@ class LocalRecordCacheTest {
                 dbReads++
                 if (bucket == null) edits.toList() else edits.filter { it.table == bucket }
             }
+
+        fun ids(owner: String, bucket: String): List<String> =
+            list(owner, bucket).map { it.substringAfter("\"_id\":\"").substringBefore('"') }
     }
 
     @Test
@@ -129,7 +134,7 @@ class LocalRecordCacheTest {
         }
         // Warm bucket cache.
         val initialWarm = db.list("u1", "workflows")
-        assertEquals(db.rawList("u1", "workflows").toList(), initialWarm.toList())
+        assertEquals(db.rawList("u1", "workflows").values.toList(), initialWarm)
 
         // Re-write earlier keys and interleave new + deleted keys in a single transaction.
         db.tx {
@@ -142,13 +147,13 @@ class LocalRecordCacheTest {
         }
         val warmAfter = db.list("u1", "workflows")
         val coldAfter = db.rawList("u1", "workflows")
-        assertEquals(coldAfter.keys.toList(), warmAfter.keys.toList())
-        assertEquals(coldAfter.values.toList(), warmAfter.values.toList())
-        assertEquals(listOf("w5", "w20", "w0", "w3"), warmAfter.keys.toList().takeLast(4))
+        assertEquals(coldAfter.values.toList(), warmAfter)
+        assertEquals(
+            listOf("w5", "w20", "w0", "w3"),
+            warmAfter.takeLast(4).map { it.substringAfter("\"_id\":\"").substringBefore('"') }
+        )
 
-        // Caller mutating returned LinkedHashMap must not corrupt cached bucket.
-        warmAfter.remove("w1")
-        assertEquals(coldAfter.keys.toList(), db.list("u1", "workflows").keys.toList())
+        assertEquals(coldAfter.values.toList(), db.list("u1", "workflows"))
     }
 
     @Test
@@ -176,14 +181,14 @@ class LocalRecordCacheTest {
             assertEquals("""{"_id":"dup-1","v":"first"}""", db.get(DEVICE_OWNER, "transactions", "dup-1"))
             assertEquals(setOf("dup-1", "unique-2"), db.idSet(DEVICE_OWNER, "transactions"))
             assertEquals(2, db.count(DEVICE_OWNER, "transactions"))
-            assertEquals(listOf("dup-1", "unique-2"), db.list(DEVICE_OWNER, "transactions").keys.toList())
+            assertEquals(listOf("dup-1", "unique-2"), db.ids(DEVICE_OWNER, "transactions"))
 
             // Edits written inside tx must be visible inside tx without populating shared cache.
             db.queueEdit("transactions", "dup-1", "POST", """{"a":1}""")
             assertEquals(1, db.edits().size)
         }
         assertEquals("""{"_id":"dup-1","v":"first"}""", db.get(DEVICE_OWNER, "transactions", "dup-1"))
-        assertEquals(listOf("dup-1", "unique-2"), db.list(DEVICE_OWNER, "transactions").keys.toList())
+        assertEquals(listOf("dup-1", "unique-2"), db.ids(DEVICE_OWNER, "transactions"))
         assertEquals(1, db.edits().size)
     }
 
@@ -209,6 +214,7 @@ class LocalRecordCacheTest {
                 db.queueEdit("transactions", "t2", "POST", """{"amount":99}""")
                 assertEquals("""{"mode":"Dark"}""", db.get("u1", "settings", "theme"))
                 assertEquals("""{"v":1}""", db.get("u1", "settings", "cold-key"))
+                assertEquals(2, db.list("u1", "settings").size)
                 assertEquals(2, db.edits().size)
                 error("boom")
             }
@@ -218,7 +224,7 @@ class LocalRecordCacheTest {
         assertEquals("""{"mode":"Light"}""", db.get("u1", "settings", "theme"))
         assertNull(db.get("u1", "settings", "cold-key"))
         assertNull(db.get("u1", "transactions", "t2"))
-        assertEquals(1, db.list("u1", "settings").size)
+        assertEquals(listOf("""{"mode":"Light"}"""), db.list("u1", "settings"))
         assertEquals(1, db.edits().size)
         assertEquals(revBefore, db.cache.transactionRevision)
     }
@@ -306,11 +312,10 @@ class LocalRecordCacheTest {
     }
 
     @Test
-    fun staleConcurrentLoadCannotOverwriteNewerCommit() {
+    fun staleRowLoadCannotOverwriteNewerCommit() {
         val db = FakeSqliteDb()
         var committed = false
         val loaded = db.cache.getRow("u1", "settings", "theme") {
-            // Simulate a concurrent commit finishing while this reader was querying SQLite.
             if (!committed) {
                 committed = true
                 db.tx { db.write("u1", "settings", "theme", """{"mode":"Dark"}""") }
@@ -318,7 +323,26 @@ class LocalRecordCacheTest {
             """{"mode":"Stale"}"""
         }
         assertEquals("""{"mode":"Stale"}""", loaded)
-        // Cache must hold the committed value, never the stale read.
+        assertEquals("""{"mode":"Dark"}""", db.get("u1", "settings", "theme"))
+    }
+
+    @Test
+    fun staleConcurrentBucketLoadCannotOverwriteNewerCommit() {
+        val db = FakeSqliteDb()
+        val loadStarted = java.util.concurrent.CountDownLatch(1)
+        val releaseLoad = java.util.concurrent.CountDownLatch(1)
+        val inFlightRead = FutureTask {
+            db.cache.mapBucket("u1", "settings", {
+                loadStarted.countDown()
+                check(releaseLoad.await(5, TimeUnit.SECONDS))
+                linkedMapOf("theme" to """{"mode":"Stale"}""")
+            }) { it }
+        }
+        Thread(inFlightRead).start()
+        assertTrue(loadStarted.await(5, TimeUnit.SECONDS))
+        db.tx { db.write("u1", "settings", "theme", """{"mode":"Dark"}""") }
+        releaseLoad.countDown()
+        assertEquals(listOf("""{"mode":"Stale"}"""), inFlightRead.get(5, TimeUnit.SECONDS))
         assertEquals("""{"mode":"Dark"}""", db.get("u1", "settings", "theme"))
     }
 
@@ -341,7 +365,7 @@ class LocalRecordCacheTest {
         assertNull(db.get("a", "transactions", "x"))
         assertEquals("added", db.get("a", "transactions", "missing"))
         assertEquals("other owner", db.get("b", "transactions", "x"))
-        assertEquals(mapOf("x" to "one"), snapshot)
+        assertEquals(listOf("one"), snapshot)
         assertEquals(reads, db.dbReads)
     }
 
@@ -349,7 +373,7 @@ class LocalRecordCacheTest {
     fun rowReadCannotRepublishPartialStateAfterBucketWasLoaded() {
         val cache = LocalRecordCache()
         cache.getRow("a", "transactions", "x") {
-            cache.getBucket("a", "transactions") { linkedMapOf("x" to "current") }
+            cache.mapBucket("a", "transactions", { linkedMapOf("x" to "current") }) { it }
             "earlier"
         }
         assertEquals("current", cache.getRow("a", "transactions", "x") { error("unexpected read") })
@@ -375,13 +399,16 @@ class LocalRecordCacheTest {
         cache.recordWrite("u1", "transactions", "third", """{"n":3}""")
         cache.endTx(commit = true) {}
         assertEquals(listOf("""{"n":1}""", """{"n":2}""", """{"n":3}"""), mapped().map { it.json })
+        assertEquals(listOf("""{"n":99}""", """{"n":2}"""), first.map { it.json })
 
+        val beforeReplacement = mapped()
         cache.beginTx()
         cache.recordWrite("u1", "transactions", "first", """{"n":10}""")
         cache.recordErase("u1", "transactions", "second")
         cache.recordWrite("u1", "transactions", "second", """{"n":20}""")
         cache.endTx(commit = true) {}
         assertEquals(listOf("""{"n":3}""", """{"n":10}""", """{"n":20}"""), mapped().map { it.json })
+        assertEquals(listOf("""{"n":1}""", """{"n":2}""", """{"n":3}"""), beforeReplacement.map { it.json })
         assertEquals(1, loads)
     }
 }

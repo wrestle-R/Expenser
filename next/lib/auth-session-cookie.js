@@ -1,7 +1,41 @@
 export const AUTH_UNAUTHORIZED_EVENT = "expenser-auth-unauthorized";
 
-const SUPABASE_AUTH_COOKIE_ENTRY =
-  /(?:^|;\s*)(sb-[^=;]*-auth-token(?:\.\d+)?)=([^;]*)/g;
+let observedCookieSignature;
+let observedUserId;
+let sessionGeneration = 0;
+let hasObservedCookieSignature = false;
+
+function getSupabaseAuthCookieName() {
+  if (typeof process === "undefined") return null;
+  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  if (!supabaseUrl) return null;
+
+  try {
+    const projectRef = new URL(supabaseUrl).hostname.split(".")[0];
+    return projectRef ? `sb-${projectRef}-auth-token` : null;
+  } catch {
+    return null;
+  }
+}
+
+function getAuthCookieEntries(cookieString) {
+  const cookieName = getSupabaseAuthCookieName();
+  if (!cookieName || typeof cookieString !== "string" || !cookieString) {
+    return [];
+  }
+
+  const escapedName = cookieName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const entryPattern = new RegExp(
+    `(?:^|;\\s*)(${escapedName}(?:\\.\\d+)?)=([^;]*)`,
+    "g"
+  );
+  const entries = [];
+  let match;
+  while ((match = entryPattern.exec(cookieString)) !== null) {
+    entries.push({ name: match[1], value: match[2] });
+  }
+  return entries;
+}
 
 function decodeBase64Url(input) {
   if (typeof atob === "function") {
@@ -37,17 +71,7 @@ function tryExtractSessionUserId(rawCookieValue) {
 export function getSupabaseSessionCookieState(
   cookieString = typeof document !== "undefined" ? document.cookie : ""
 ) {
-  if (typeof cookieString !== "string" || !cookieString) {
-    return { present: false, signature: null, userId: null };
-  }
-
-  const parts = [];
-  SUPABASE_AUTH_COOKIE_ENTRY.lastIndex = 0;
-  let match;
-  while ((match = SUPABASE_AUTH_COOKIE_ENTRY.exec(cookieString)) !== null) {
-    parts.push({ name: match[1], value: match[2] });
-  }
-
+  const parts = getAuthCookieEntries(cookieString);
   if (parts.length === 0) {
     return { present: false, signature: null, userId: null };
   }
@@ -60,23 +84,76 @@ export function getSupabaseSessionCookieState(
   return { present: true, signature, userId };
 }
 
+function observeCookieState(state) {
+  if (typeof document === "undefined") {
+    return { id: 0, signature: null, userId: null };
+  }
+  if (!hasObservedCookieSignature) {
+    sessionGeneration += 1;
+  } else if (observedCookieSignature !== state.signature) {
+    if (
+      !state.userId ||
+      !observedUserId ||
+      observedUserId !== state.userId
+    ) {
+      sessionGeneration += 1;
+    }
+  }
+  observedCookieSignature = state.signature;
+  observedUserId = state.userId;
+  hasObservedCookieSignature = true;
+  return {
+    id: sessionGeneration,
+    signature: state.signature,
+    userId: state.userId,
+  };
+}
+
+export function getAuthSessionGeneration() {
+  return observeCookieState(getSupabaseSessionCookieState());
+}
+
+export function isAuthSessionGenerationCurrent(generation) {
+  return (
+    typeof generation?.id === "number" &&
+    generation.id === getAuthSessionGeneration().id
+  );
+}
+
+export function advanceAuthSessionGeneration() {
+  if (typeof document === "undefined") return 0;
+  const state = getSupabaseSessionCookieState();
+  observedCookieSignature = state.signature;
+  observedUserId = state.userId;
+  hasObservedCookieSignature = true;
+  sessionGeneration += 1;
+  return sessionGeneration;
+}
+
 export function clearSupabaseSessionCookies() {
   if (typeof document === "undefined" || typeof document.cookie !== "string") {
     return;
   }
-  const names = new Set();
-  SUPABASE_AUTH_COOKIE_ENTRY.lastIndex = 0;
-  let match;
-  while ((match = SUPABASE_AUTH_COOKIE_ENTRY.exec(document.cookie)) !== null) {
-    names.add(match[1]);
-  }
+  const names = new Set(
+    getAuthCookieEntries(document.cookie).map((entry) => entry.name)
+  );
   for (const name of names) {
     document.cookie = `${name}=; path=/; max-age=0`;
   }
 }
 
-export function notifyAuthUnauthorized() {
-  if (typeof window !== "undefined") {
-    window.dispatchEvent(new Event(AUTH_UNAUTHORIZED_EVENT));
+export function notifyAuthUnauthorized(generation) {
+  const current = getAuthSessionGeneration();
+  if (
+    !isAuthSessionGenerationCurrent(generation) ||
+    generation.signature !== current.signature
+  ) {
+    return false;
   }
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(
+      new CustomEvent(AUTH_UNAUTHORIZED_EVENT, { detail: { generation } })
+    );
+  }
+  return true;
 }

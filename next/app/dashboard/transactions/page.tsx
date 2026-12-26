@@ -5,7 +5,11 @@ import {
   clearDashboardDataPrefetch,
   consumePrefetchedTransactionPage,
 } from "@/lib/dashboard-data-prefetch";
-import { notifyAuthUnauthorized } from "@/lib/auth-session-cookie";
+import {
+  getAuthSessionGeneration,
+  isAuthSessionGenerationCurrent,
+  notifyAuthUnauthorized,
+} from "@/lib/auth-session-cookie";
 
 import React, { useEffect, useState, useCallback, useMemo, useRef } from "react";
 import dynamic from "next/dynamic";
@@ -220,12 +224,23 @@ export default function TransactionsPage() {
   useEffect(() => {
     if (!needsExchangeHistory) return;
     const controller = new AbortController();
+    const generation = getAuthSessionGeneration();
     void fetchTransactionHistory<Transaction>(fetch, { signal: controller.signal })
       .then(({ transactions: rows }) => {
-        if (!controller.signal.aborted) setExchangeSnapshot({ rows });
+        if (
+          !controller.signal.aborted &&
+          isAuthSessionGenerationCurrent(generation)
+        ) {
+          setExchangeSnapshot({ rows });
+        }
       })
       .catch(() => {
-        if (!controller.signal.aborted) setExchangeSnapshot({ rows: [], error: "Could not load expenses. Reopen this form to try again." });
+        if (
+          !controller.signal.aborted &&
+          isAuthSessionGenerationCurrent(generation)
+        ) {
+          setExchangeSnapshot({ rows: [], error: "Could not load expenses. Reopen this form to try again." });
+        }
       });
     return () => {
       controller.abort();
@@ -252,6 +267,7 @@ export default function TransactionsPage() {
   const fetchTransactions = useCallback(async (cursor: string | null = null, usePrefetch = false) => {
     readRequest.current?.abort();
     const controller = new AbortController();
+    const generation = getAuthSessionGeneration();
     readRequest.current = controller;
     setListError("");
     if (cursor) setLoadingMore(true);
@@ -268,15 +284,20 @@ export default function TransactionsPage() {
               cursor,
               signal: controller.signal,
               includeExchange: true,
+              authSessionGeneration: generation,
             }))
           : fetchTransactionPage<Transaction>({
               limit: TRANSACTIONS_PER_BATCH,
               cursor,
               signal: controller.signal,
               includeExchange: true,
+              authSessionGeneration: generation,
             });
       const page = await pagePromise;
-      if (controller.signal.aborted) return;
+      if (
+        controller.signal.aborted ||
+        !isAuthSessionGenerationCurrent(generation)
+      ) return;
       setTransactions((current) => {
         if (!cursor) return page.transactions;
         const known = new Set(current.map(({ _id }) => _id));
@@ -285,7 +306,12 @@ export default function TransactionsPage() {
       setLinkedExpenses((current) => (cursor ? [...current, ...page.linkedExpenses] : page.linkedExpenses));
       setNextCursor(page.nextCursor);
     } catch {
-      if (!controller.signal.aborted) setListError(cursor ? "Could not load older transactions." : "Could not load transactions.");
+      if (
+        !controller.signal.aborted &&
+        isAuthSessionGenerationCurrent(generation)
+      ) {
+        setListError(cursor ? "Could not load older transactions." : "Could not load transactions.");
+      }
     } finally {
       if (readRequest.current === controller && !controller.signal.aborted) {
         setLoading(false);
@@ -297,14 +323,29 @@ export default function TransactionsPage() {
   const ensureWorkflowsLoaded = useCallback(async () => {
     if (workflowsLoadedRef.current) return;
     workflowsLoadedRef.current = true;
+    const generation = getAuthSessionGeneration();
     try {
+      const requestGeneration = getAuthSessionGeneration();
+      if (requestGeneration.id !== generation.id) {
+        workflowsLoadedRef.current = false;
+        return;
+      }
       const res = await fetch("/api/workflows");
+      if (!isAuthSessionGenerationCurrent(generation)) {
+        workflowsLoadedRef.current = false;
+        return;
+      }
       if (res.status === 401) {
-        clearDashboardDataPrefetch();
-        notifyAuthUnauthorized();
+        if (notifyAuthUnauthorized(requestGeneration)) clearDashboardDataPrefetch();
+        workflowsLoadedRef.current = false;
+        return;
       }
       if (res.ok) {
         const data = await res.json();
+        if (!isAuthSessionGenerationCurrent(generation)) {
+          workflowsLoadedRef.current = false;
+          return;
+        }
         setWorkflows(data.workflows);
       } else {
         workflowsLoadedRef.current = false;
@@ -320,14 +361,29 @@ export default function TransactionsPage() {
   const ensureCategoriesLoaded = useCallback(async () => {
     if (categoriesLoadedRef.current) return;
     categoriesLoadedRef.current = true;
+    const generation = getAuthSessionGeneration();
     try {
+      const requestGeneration = getAuthSessionGeneration();
+      if (requestGeneration.id !== generation.id) {
+        categoriesLoadedRef.current = false;
+        return;
+      }
       const res = await fetch("/api/categories");
+      if (!isAuthSessionGenerationCurrent(generation)) {
+        categoriesLoadedRef.current = false;
+        return;
+      }
       if (res.status === 401) {
-        clearDashboardDataPrefetch();
-        notifyAuthUnauthorized();
+        if (notifyAuthUnauthorized(requestGeneration)) clearDashboardDataPrefetch();
+        categoriesLoadedRef.current = false;
+        return;
       }
       if (res.ok) {
         const data = await res.json();
+        if (!isAuthSessionGenerationCurrent(generation)) {
+          categoriesLoadedRef.current = false;
+          return;
+        }
         setUserCategories(data.categories ?? []);
       } else {
         categoriesLoadedRef.current = false;
@@ -515,6 +571,7 @@ export default function TransactionsPage() {
       return;
     }
 
+    const generation = getAuthSessionGeneration();
     let payload: Record<string, unknown>;
     if (isPendingReviewEdit) {
       payload = getPendingReviewUpdate({
@@ -582,15 +639,17 @@ export default function TransactionsPage() {
     clearDashboardDataPrefetch();
 
     try {
+      const requestGeneration = getAuthSessionGeneration();
+      if (requestGeneration.id !== generation.id) return;
       const res = await fetch(`/api/transactions?id=${editingTransaction._id}`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
       });
 
+      if (!isAuthSessionGenerationCurrent(generation)) return;
       if (res.status === 401) {
-        clearDashboardDataPrefetch();
-        notifyAuthUnauthorized();
+        if (notifyAuthUnauthorized(requestGeneration)) clearDashboardDataPrefetch();
         setTransactions((current) => current.map((transaction) =>
           transaction._id === editingTransaction._id ? editingTransaction : transaction
         ));
@@ -598,6 +657,7 @@ export default function TransactionsPage() {
       }
       if (res.ok) {
         const data = await res.json();
+        if (!isAuthSessionGenerationCurrent(generation)) return;
         if (linkedExpense && data.transaction.exchangeExpenseId === linkedExpense._id) {
           setLinkedExpenses((current) => [...current.filter(({ _id }) => _id !== linkedExpense._id), linkedExpense]);
         }
@@ -613,6 +673,7 @@ export default function TransactionsPage() {
         throw new Error(data?.error || "Failed to update transaction");
       }
     } catch (err) {
+      if (!isAuthSessionGenerationCurrent(generation)) return;
       setTransactions((current) => current.map((transaction) =>
         transaction._id === editingTransaction._id ? editingTransaction : transaction
       ));
@@ -652,6 +713,7 @@ export default function TransactionsPage() {
       }
     }
 
+    const generation = getAuthSessionGeneration();
     setSaving(true);
     const finalCategory = newCategory === "other" && customCategory ? customCategory : newCategory;
 
@@ -684,21 +746,24 @@ export default function TransactionsPage() {
     clearDashboardDataPrefetch();
 
     try {
+      const requestGeneration = getAuthSessionGeneration();
+      if (requestGeneration.id !== generation.id) return;
       const res = await fetch("/api/transactions", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
       });
 
+      if (!isAuthSessionGenerationCurrent(generation)) return;
       if (res.status === 401) {
-        clearDashboardDataPrefetch();
-        notifyAuthUnauthorized();
+        if (notifyAuthUnauthorized(requestGeneration)) clearDashboardDataPrefetch();
         setTransactions((current) => current.filter((transaction) => transaction._id !== optimisticId));
         return;
       }
 
       if (res.ok) {
         const data = await res.json();
+        if (!isAuthSessionGenerationCurrent(generation)) return;
         if (linkedExpense && data.transaction.exchangeExpenseId === linkedExpense._id) {
           setLinkedExpenses((current) => [...current.filter(({ _id }) => _id !== linkedExpense._id), linkedExpense]);
         }
@@ -711,6 +776,7 @@ export default function TransactionsPage() {
         throw new Error(data?.error || "Failed to add transaction");
       }
     } catch (err) {
+      if (!isAuthSessionGenerationCurrent(generation)) return;
       setTransactions((current) => current.filter((transaction) => transaction._id !== optimisticId));
       console.error("[Transactions] Error adding:", err);
       alert(err instanceof Error ? err.message : "Failed to add transaction");
@@ -721,6 +787,7 @@ export default function TransactionsPage() {
 
   const handleConfirmDelete = async () => {
     if (!deleteId || loading || loadingMore) return;
+    const generation = getAuthSessionGeneration();
     setDeleting(true);
     const targetId = deleteId;
     const index = transactions.findIndex((transaction) => transaction._id === targetId);
@@ -731,12 +798,14 @@ export default function TransactionsPage() {
     setDeleteId(null);
     clearDashboardDataPrefetch();
     try {
+      const requestGeneration = getAuthSessionGeneration();
+      if (requestGeneration.id !== generation.id) return;
       const res = await fetch(`/api/transactions?id=${targetId}`, {
         method: "DELETE",
       });
+      if (!isAuthSessionGenerationCurrent(generation)) return;
       if (res.status === 401) {
-        clearDashboardDataPrefetch();
-        notifyAuthUnauthorized();
+        if (notifyAuthUnauthorized(requestGeneration)) clearDashboardDataPrefetch();
         if (removed) setTransactions((current) => current.some(({ _id }) => _id === targetId) ? current : [
           ...current.slice(0, index), removed, ...current.slice(index),
         ]);
@@ -747,6 +816,7 @@ export default function TransactionsPage() {
         throw new Error(data?.error || "Failed to delete transaction");
       }
     } catch (err) {
+      if (!isAuthSessionGenerationCurrent(generation)) return;
       if (removed) setTransactions((current) => current.some(({ _id }) => _id === targetId) ? current : [
         ...current.slice(0, index), removed, ...current.slice(index),
       ]);

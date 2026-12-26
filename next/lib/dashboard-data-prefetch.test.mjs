@@ -9,6 +9,9 @@ import {
   consumePrefetchedTransactionPage,
   prewarmDashboardRouteData,
 } from "./dashboard-data-prefetch.js";
+import { getAuthSessionGeneration } from "./auth-session-cookie.js";
+
+process.env.NEXT_PUBLIC_SUPABASE_URL ??= "http://127.0.0.1:54321";
 
 const ORIGIN = "http://127.0.0.1:4417";
 
@@ -122,4 +125,59 @@ test("clearDashboardDataPrefetch rejects already-consumed in-flight prewarm and 
   clearOtherRoutePrefetches("/dashboard");
   assert.equal(consumePrefetchedAnalysisTransactions(() => 2010), null);
   assert.equal(consumePrefetchedAnalysisReconcile(() => 2010), null);
+});
+
+test("a stale 401 cannot invalidate dashboard prefetches for the new session", async () => {
+  const previousDocument = globalThis.document;
+  const encode = (token, userId) =>
+    `sb-127-auth-token=base64-${Buffer.from(JSON.stringify({
+      access_token: token,
+      user: { id: userId },
+    })).toString("base64url")}`;
+  let cookie = encode("a-token", "user-a");
+  globalThis.document = { get cookie() { return cookie; } };
+  clearDashboardDataPrefetch();
+  let releaseA;
+  try {
+    prewarmDashboardRouteData(
+      "/dashboard/transactions",
+      () => new Promise((resolve) => { releaseA = resolve; }),
+      ORIGIN,
+      () => 1000
+    );
+    const pendingA = consumePrefetchedTransactionPage(() => 1000);
+    assert.ok(pendingA);
+
+    cookie = encode("b-token", "user-b");
+    const generationB = getAuthSessionGeneration();
+    prewarmDashboardRouteData(
+      "/dashboard/transactions",
+      async () => ({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          transactions: [{ _id: "b-row" }],
+          nextCursor: null,
+          linkedExpenses: [],
+        }),
+      }),
+      ORIGIN,
+      () => 1001
+    );
+    const pendingB = consumePrefetchedTransactionPage(() => 1001);
+    assert.ok(pendingB);
+
+    releaseA({
+      ok: false,
+      status: 401,
+      json: async () => ({ error: "Unauthorized" }),
+    });
+    await assert.rejects(pendingA, { name: "AbortError" });
+    assert.equal((await pendingB).transactions[0]._id, "b-row");
+    assert.equal(getAuthSessionGeneration().id, generationB.id);
+  } finally {
+    clearDashboardDataPrefetch();
+    if (previousDocument === undefined) delete globalThis.document;
+    else globalThis.document = previousDocument;
+  }
 });

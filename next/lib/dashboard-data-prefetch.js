@@ -1,4 +1,8 @@
-import { notifyAuthUnauthorized } from "./auth-session-cookie.js";
+import {
+  getAuthSessionGeneration,
+  isAuthSessionGenerationCurrent,
+  notifyAuthUnauthorized,
+} from "./auth-session-cookie.js";
 import {
   fetchRecentTransactions,
   fetchTransactionHistory,
@@ -32,24 +36,36 @@ function normalizeTarget(rawHref, origin = typeof window !== "undefined" ? windo
   }
 }
 
-function getOrStart(key, loader, now = Date.now) {
+function sessionChangedError() {
+  const error = new Error("The signed-in session changed while preloading dashboard data");
+  error.name = "AbortError";
+  return error;
+}
+
+function getOrStart(key, loader, generation, now = Date.now) {
   const existing = cache.get(key);
   const ts = now();
-  if (existing && existing.epoch === prefetchEpoch && ts - existing.at <= HANDOFF_TTL_MS) {
+  if (
+    existing &&
+    existing.epoch === prefetchEpoch &&
+    existing.generation.id === generation.id &&
+    ts - existing.at <= HANDOFF_TTL_MS
+  ) {
     return existing.promise;
   }
   const startEpoch = prefetchEpoch;
   const promise = loader()
     .then((result) => {
-      if (prefetchEpoch !== startEpoch) {
-        const err = new Error("Prefetch invalidated");
-        err.name = "AbortError";
-        throw err;
+      if (
+        prefetchEpoch !== startEpoch ||
+        !isAuthSessionGenerationCurrent(generation)
+      ) {
+        throw sessionChangedError();
       }
       return result;
     })
     .catch((err) => {
-      if (err?.status === 401) {
+      if (err?.status === 401 && err?.authUnauthorized) {
         clearDashboardDataPrefetch();
       } else {
         const current = cache.get(key);
@@ -59,7 +75,7 @@ function getOrStart(key, loader, now = Date.now) {
       }
       throw err;
     });
-  cache.set(key, { at: ts, epoch: startEpoch, promise });
+  cache.set(key, { at: ts, epoch: startEpoch, generation, promise });
   return promise;
 }
 
@@ -81,7 +97,11 @@ export function consumePrefetched(key, now = Date.now) {
   const entry = cache.get(key);
   if (!entry) return null;
   cache.delete(key);
-  if (entry.epoch !== prefetchEpoch || now() - entry.at > HANDOFF_TTL_MS) {
+  if (
+    entry.epoch !== prefetchEpoch ||
+    entry.generation.id !== getAuthSessionGeneration().id ||
+    now() - entry.at > HANDOFF_TTL_MS
+  ) {
     return null;
   }
   return entry.promise;
@@ -95,13 +115,19 @@ export function prewarmDashboardRouteData(
 ) {
   const normalized = normalizeTarget(rawHref, origin);
   if (!normalized) return;
+  const generation = getAuthSessionGeneration();
   const pathname = normalized.split("?")[0];
   clearOtherRoutePrefetches(pathname);
 
   if (pathname === "/dashboard/transactions") {
     void getOrStart(
       TX_LIST_KEY,
-      () => fetchTransactionPage({ limit: 50, includeExchange: true }, fetcher),
+      () => fetchTransactionPage({
+        limit: 50,
+        includeExchange: true,
+        authSessionGeneration: generation,
+      }, fetcher),
+      generation,
       now
     ).catch(() => {});
     return;
@@ -110,24 +136,43 @@ export function prewarmDashboardRouteData(
   if (pathname === "/dashboard/analysis") {
     void getOrStart(
       ANALYSIS_TX_KEY,
-      () => fetchTransactionHistory(fetcher),
+      () => fetchTransactionHistory(fetcher, {
+        authSessionGeneration: generation,
+      }),
+      generation,
       now
     ).catch(() => {});
     void getOrStart(
       ANALYSIS_RECONCILE_KEY,
       async () => {
+        if (!isAuthSessionGenerationCurrent(generation)) {
+          throw sessionChangedError();
+        }
+        const requestGeneration = getAuthSessionGeneration();
+        if (requestGeneration.id !== generation.id) {
+          throw sessionChangedError();
+        }
         const response = await fetcher("/api/bank-imports/reconcile?includeHistory=true");
         if (response.status === 401) {
-          clearDashboardDataPrefetch();
-          notifyAuthUnauthorized();
+          if (!notifyAuthUnauthorized(requestGeneration)) {
+            throw sessionChangedError();
+          }
+        } else if (!isAuthSessionGenerationCurrent(generation)) {
+          throw sessionChangedError();
         }
         if (!response.ok) {
           const err = new Error("Could not load bank balance changes");
           err.status = response.status;
+          if (response.status === 401) err.authUnauthorized = true;
           throw err;
         }
-        return response.json();
+        const result = await response.json();
+        if (response.status !== 401 && !isAuthSessionGenerationCurrent(generation)) {
+          throw sessionChangedError();
+        }
+        return result;
       },
+      generation,
       now
     ).catch(() => {});
     return;
@@ -136,7 +181,8 @@ export function prewarmDashboardRouteData(
   if (pathname === "/dashboard") {
     void getOrStart(
       DASHBOARD_RECENT_KEY,
-      () => fetchRecentTransactions(5, fetcher),
+      () => fetchRecentTransactions(5, fetcher, generation),
+      generation,
       now
     ).catch(() => {});
   }

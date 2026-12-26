@@ -9,9 +9,13 @@ import {
   prewarmDashboardRouteData,
 } from "@/lib/dashboard-data-prefetch";
 import {
+  type AuthSessionGeneration,
+  advanceAuthSessionGeneration,
   AUTH_UNAUTHORIZED_EVENT,
   clearSupabaseSessionCookies,
+  getAuthSessionGeneration,
   getSupabaseSessionCookieState,
+  isAuthSessionGenerationCurrent,
   notifyAuthUnauthorized,
 } from "@/lib/auth-session-cookie";
 
@@ -79,7 +83,15 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
   const cookieSignedInRef = useRef(false);
   const authEpochRef = useRef(0);
   const profileAbortRef = useRef<AbortController | null>(null);
-  const inFlightProfileRef = useRef<{ epoch: number; controller: AbortController; promise: Promise<void> } | null>(null);
+  const inFlightProfileRef = useRef<{
+    epoch: number;
+    generation: AuthSessionGeneration;
+    controller: AbortController;
+    promise: Promise<void>;
+  } | null>(null);
+  const fetchProfileNowRef = useRef<
+    ((retryAfterCredentialRefresh?: boolean) => Promise<void>) | null
+  >(null);
   const initialPrewarmedRef = useRef(false);
   const lastAuthSessionRef = useRef(false);
   const ensureSupabaseAuthRef = useRef<(() => void) | null>(null);
@@ -100,6 +112,7 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const invalidateSessionState = useCallback(() => {
+    advanceAuthSessionGeneration();
     authEpochRef.current += 1;
     profileAbortRef.current?.abort();
     profileAbortRef.current = null;
@@ -122,9 +135,17 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
     setSessionEpoch((prev) => prev + 1);
   }, []);
 
-  const fetchProfileNow = useCallback(async () => {
+  const fetchProfileNow = useCallback(async (
+    retryAfterCredentialRefresh = true
+  ) => {
     const requestEpoch = authEpochRef.current;
-    if (inFlightProfileRef.current && inFlightProfileRef.current.epoch === requestEpoch) {
+    const requestGeneration = getAuthSessionGeneration();
+    if (
+      inFlightProfileRef.current &&
+      inFlightProfileRef.current.epoch === requestEpoch &&
+      inFlightProfileRef.current.generation.id === requestGeneration.id &&
+      inFlightProfileRef.current.generation.signature === requestGeneration.signature
+    ) {
       return inFlightProfileRef.current.promise;
     }
 
@@ -139,7 +160,12 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
         setError(null);
 
         const res = await fetch("/api/user/profile", { signal: controller.signal });
-        if (!mountedRef.current || controller.signal.aborted || authEpochRef.current !== requestEpoch) {
+        if (
+          !mountedRef.current ||
+          controller.signal.aborted ||
+          authEpochRef.current !== requestEpoch ||
+          !isAuthSessionGenerationCurrent(requestGeneration)
+        ) {
           return;
         }
 
@@ -154,7 +180,12 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
 
         if (res.ok) {
           const data = await res.json();
-          if (!mountedRef.current || controller.signal.aborted || authEpochRef.current !== requestEpoch) {
+          if (
+            !mountedRef.current ||
+            controller.signal.aborted ||
+            authEpochRef.current !== requestEpoch ||
+            !isAuthSessionGenerationCurrent(requestGeneration)
+          ) {
             return;
           }
           const postCookie = getSupabaseSessionCookieState();
@@ -176,14 +207,29 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
           setProfile(normalizedProfile);
           localStorage.setItem("expenser-user-profile", JSON.stringify(normalizedProfile));
         } else if (res.status === 401) {
-          invalidateSessionState();
+          const unauthorizedHandled =
+            notifyAuthUnauthorized(requestGeneration);
+          if (
+            !unauthorizedHandled &&
+            retryAfterCredentialRefresh &&
+            isAuthSessionGenerationCurrent(requestGeneration)
+          ) {
+            inFlightProfileRef.current = null;
+            profileAbortRef.current = null;
+            void fetchProfileNowRef.current?.(false);
+          }
         } else if (res.status === 404) {
           setProfile(null);
         } else {
           throw new Error(await readErrorMessage(res));
         }
       } catch (err) {
-        if (controller.signal.aborted || !mountedRef.current || authEpochRef.current !== requestEpoch) {
+        if (
+          controller.signal.aborted ||
+          !mountedRef.current ||
+          authEpochRef.current !== requestEpoch ||
+          !isAuthSessionGenerationCurrent(requestGeneration)
+        ) {
           return;
         }
         console.error("[UserContext] Error fetching profile:", err);
@@ -205,15 +251,25 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
         if (inFlightProfileRef.current?.controller === controller) {
           inFlightProfileRef.current = null;
         }
-        if (mountedRef.current && authEpochRef.current === requestEpoch) {
+        if (
+          mountedRef.current &&
+          authEpochRef.current === requestEpoch &&
+          inFlightProfileRef.current === null
+        ) {
           setLoading(false);
         }
       }
     })();
 
-    inFlightProfileRef.current = { epoch: requestEpoch, controller, promise: request };
+    inFlightProfileRef.current = {
+      epoch: requestEpoch,
+      generation: requestGeneration,
+      controller,
+      promise: request,
+    };
     return request;
   }, [invalidateSessionState, readErrorMessage]);
+  fetchProfileNowRef.current = fetchProfileNow;
 
   const fetchProfile = useCallback(async () => {
     if (!authLoaded) {
@@ -231,6 +287,7 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
 
   const updateProfile = useCallback(async (data: Partial<UserProfile>) => {
     const requestEpoch = authEpochRef.current;
+    const requestGeneration = getAuthSessionGeneration();
     try {
       const res = await fetch("/api/user/profile", {
         method: "PUT",
@@ -238,16 +295,23 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
         body: JSON.stringify(data),
       });
 
+      if (!isAuthSessionGenerationCurrent(requestGeneration)) {
+        return;
+      }
+
       if (res.status === 401) {
+        if (!notifyAuthUnauthorized(requestGeneration)) return;
         clearDashboardDataPrefetch();
-        notifyAuthUnauthorized();
-        invalidateSessionState();
         throw new Error("Unauthorized");
       }
 
       if (res.ok) {
         const result = await res.json();
-        if (!mountedRef.current || authEpochRef.current !== requestEpoch) {
+        if (
+          !mountedRef.current ||
+          authEpochRef.current !== requestEpoch ||
+          !isAuthSessionGenerationCurrent(requestGeneration)
+        ) {
           return;
         }
         const normalizedProfile = {
@@ -261,12 +325,16 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
       }
     } catch (err) {
       console.error("[UserContext] Error updating profile:", err);
-      if (mountedRef.current && authEpochRef.current === requestEpoch) {
+      if (
+        mountedRef.current &&
+        authEpochRef.current === requestEpoch &&
+        isAuthSessionGenerationCurrent(requestGeneration)
+      ) {
         setError("Failed to update profile");
       }
       throw err;
     }
-  }, [invalidateSessionState, readErrorMessage]);
+  }, [readErrorMessage]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -315,6 +383,7 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
       cookieSignedInRef.current = true;
 
       if (switchedAccount) {
+        advanceAuthSessionGeneration();
         authEpochRef.current += 1;
         profileAbortRef.current?.abort();
         profileAbortRef.current = null;
@@ -434,6 +503,7 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
       const signedInTransition = !cookieSignedInRef.current && initialPrewarmedRef.current === false && prevUserId === null;
 
       if (userChanged) {
+        advanceAuthSessionGeneration();
         authEpochRef.current += 1;
         profileAbortRef.current?.abort();
         profileAbortRef.current = null;
@@ -485,6 +555,7 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
         !cookieState.userId && cookieState.signature !== lastCookieSigRef.current;
 
       if (!cookieSignedInRef.current || userChanged || opaqueSignatureChanged) {
+        advanceAuthSessionGeneration();
         authEpochRef.current += 1;
         profileAbortRef.current?.abort();
         profileAbortRef.current = null;
@@ -503,6 +574,7 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
     };
 
     const onAuthChanged = () => {
+      advanceAuthSessionGeneration();
       authEpochRef.current += 1;
       profileAbortRef.current?.abort();
       profileAbortRef.current = null;
@@ -516,8 +588,14 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
       syncFromCookie(true);
     };
 
-    const onAuthUnauthorized = () => {
-      invalidateSessionState();
+    const onAuthUnauthorized = (event: Event) => {
+      const generation = (
+        event as CustomEvent<{ generation?: AuthSessionGeneration }>
+      ).detail
+        ?.generation;
+      if (generation && isAuthSessionGenerationCurrent(generation)) {
+        invalidateSessionState();
+      }
     };
 
     const onVisibilityChange = () => {

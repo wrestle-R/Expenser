@@ -5,7 +5,11 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { useUserContext } from "@/context/UserContext";
 import { clearDashboardDataPrefetch } from "@/lib/dashboard-data-prefetch";
-import { notifyAuthUnauthorized } from "@/lib/auth-session-cookie";
+import {
+  getAuthSessionGeneration,
+  isAuthSessionGenerationCurrent,
+  notifyAuthUnauthorized,
+} from "@/lib/auth-session-cookie";
 
 type BalanceAlert = {
   _id: string;
@@ -19,20 +23,25 @@ export function BalanceReconciliationPopup() {
   const [alert, setAlert] = useState<BalanceAlert | null>(null);
   const [saving, setSaving] = useState(false);
 
-  const loadAlert = useCallback(async () => {
-    if (!isSignedIn) {
+  const loadAlert = useCallback(async (
+    generation = getAuthSessionGeneration()
+  ) => {
+    if (!isSignedIn || !isAuthSessionGenerationCurrent(generation)) {
       return;
     }
+    const requestGeneration = getAuthSessionGeneration();
+    if (requestGeneration.id !== generation.id) return;
     const res = await fetch("/api/bank-imports/reconcile");
+    if (!isAuthSessionGenerationCurrent(generation)) return;
     if (res.status === 401) {
-      clearDashboardDataPrefetch();
-      notifyAuthUnauthorized();
+      if (notifyAuthUnauthorized(requestGeneration)) clearDashboardDataPrefetch();
       return;
     }
     if (!res.ok) {
       return;
     }
     const data = await res.json();
+    if (!isAuthSessionGenerationCurrent(generation)) return;
     setAlert(data.alerts?.[0] ?? null);
   }, [isSignedIn]);
 
@@ -47,23 +56,28 @@ export function BalanceReconciliationPopup() {
     if (!alert) {
       return;
     }
+    const generation = getAuthSessionGeneration();
     setSaving(true);
     try {
+      const requestGeneration = getAuthSessionGeneration();
+      if (requestGeneration.id !== generation.id) return;
       const res = await fetch("/api/bank-imports/reconcile", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ id: alert._id, action }),
       });
+      if (!isAuthSessionGenerationCurrent(generation)) return;
       if (res.status === 401) {
-        clearDashboardDataPrefetch();
-        notifyAuthUnauthorized();
+        if (notifyAuthUnauthorized(requestGeneration)) clearDashboardDataPrefetch();
       } else if (res.status === 409) {
-        await loadAlert();
+        await loadAlert(generation);
       } else if (res.ok) {
         clearDashboardDataPrefetch();
         setAlert(null);
         await refreshProfile();
-        await loadAlert();
+        if (isAuthSessionGenerationCurrent(generation)) {
+          await loadAlert(generation);
+        }
       }
     } finally {
       setSaving(false);

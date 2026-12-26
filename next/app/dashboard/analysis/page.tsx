@@ -6,7 +6,12 @@ import {
   consumePrefetchedAnalysisReconcile,
   consumePrefetchedAnalysisTransactions,
 } from "@/lib/dashboard-data-prefetch";
-import { notifyAuthUnauthorized } from "@/lib/auth-session-cookie";
+import {
+  type AuthSessionGeneration,
+  getAuthSessionGeneration,
+  isAuthSessionGenerationCurrent,
+  notifyAuthUnauthorized,
+} from "@/lib/auth-session-cookie";
 
 import React, { useDeferredValue, useEffect, useMemo, useState } from "react";
 import {
@@ -74,6 +79,56 @@ const formatMoney = (value: number) => numberFormatter.format(value);
 const formatSignedMoney = (value: number) =>
   `${value >= 0 ? "+" : "-"}₹${formatMoney(Math.abs(value))}`;
 
+function sessionChangedError() {
+  const error = new Error("The signed-in session changed while loading analysis");
+  error.name = "AbortError";
+  return error;
+}
+
+async function fetchReconciliationHistory(
+  signal: AbortSignal,
+  generation: AuthSessionGeneration,
+  retryAfterCredentialRefresh = true
+) {
+  if (!isAuthSessionGenerationCurrent(generation)) {
+    throw sessionChangedError();
+  }
+  const requestGeneration = getAuthSessionGeneration();
+  if (requestGeneration.id !== generation.id) {
+    throw sessionChangedError();
+  }
+
+  const response = await fetch(
+    "/api/bank-imports/reconcile?includeHistory=true",
+    { signal }
+  );
+  if (!isAuthSessionGenerationCurrent(generation)) {
+    throw sessionChangedError();
+  }
+  if (response.status === 401) {
+    if (notifyAuthUnauthorized(requestGeneration)) {
+      clearDashboardDataPrefetch();
+    } else {
+      const refreshedGeneration = getAuthSessionGeneration();
+      if (
+        retryAfterCredentialRefresh &&
+        refreshedGeneration.id === generation.id &&
+        refreshedGeneration.signature !== requestGeneration.signature
+      ) {
+        return fetchReconciliationHistory(signal, generation, false);
+      }
+    }
+    if (!retryAfterCredentialRefresh) throw sessionChangedError();
+    throw new Error("Could not load bank balance changes");
+  }
+  if (!response.ok) throw new Error("Could not load bank balance changes");
+  const result = await response.json();
+  if (!isAuthSessionGenerationCurrent(generation)) {
+    throw sessionChangedError();
+  }
+  return result;
+}
+
 export default function AnalysisPage() {
   const { isStealthMode } = useStealthMode();
   const [transactions, setTransactions] = useState<Transaction[]>([]);
@@ -91,44 +146,54 @@ export default function AnalysisPage() {
   useEffect(() => {
     const controller = new AbortController();
     const { signal } = controller;
+    const generation = getAuthSessionGeneration();
 
     const txPromise =
       consumePrefetchedAnalysisTransactions<Transaction>() ??
-      fetchTransactionHistory<Transaction>(fetch, { signal });
+      fetchTransactionHistory<Transaction>(fetch, {
+        signal,
+        authSessionGeneration: generation,
+      });
 
     void txPromise
       .then(({ transactions }) => {
-        if (!signal.aborted) setTransactions(transactions);
+        if (!signal.aborted && isAuthSessionGenerationCurrent(generation)) {
+          setTransactions(transactions);
+        }
       })
       .catch(() => {
-        if (!signal.aborted) setAnalysisError(true);
+        if (!signal.aborted && isAuthSessionGenerationCurrent(generation)) {
+          setAnalysisError(true);
+        }
       })
       .finally(() => {
-        if (!signal.aborted) setLoading(false);
+        if (!signal.aborted && isAuthSessionGenerationCurrent(generation)) {
+          setLoading(false);
+        }
       });
 
     const reconcilePromise =
       consumePrefetchedAnalysisReconcile() ??
-      fetch("/api/bank-imports/reconcile?includeHistory=true", { signal }).then(
-        async (response) => {
-          if (response.status === 401) {
-            clearDashboardDataPrefetch();
-            notifyAuthUnauthorized();
-          }
-          if (!response.ok) throw new Error("Could not load bank balance changes");
-          return response.json();
-        }
-      );
+      fetchReconciliationHistory(signal, generation);
 
     void reconcilePromise
       .then((result) => {
-        if (signal.aborted) return;
+        if (
+          signal.aborted ||
+          !isAuthSessionGenerationCurrent(generation)
+        ) return;
         setBalanceHistory(result.history ?? []);
         setBalanceStats(result.stats ?? null);
         setBalanceStatus("ready");
       })
-      .catch(() => {
-        if (!signal.aborted) setBalanceStatus("error");
+      .catch((error) => {
+        if (
+          !signal.aborted &&
+          isAuthSessionGenerationCurrent(generation) &&
+          !(error instanceof Error && error.name === "AbortError")
+        ) {
+          setBalanceStatus("error");
+        }
       });
 
     return () => controller.abort();

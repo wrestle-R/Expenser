@@ -39,7 +39,11 @@ import {
 import { cn } from "@/lib/utils";
 import { IGNORED_CATEGORY } from "@/lib/transaction-category.js";
 import { clearDashboardDataPrefetch } from "@/lib/dashboard-data-prefetch";
-import { notifyAuthUnauthorized } from "@/lib/auth-session-cookie";
+import {
+  getAuthSessionGeneration,
+  isAuthSessionGenerationCurrent,
+  notifyAuthUnauthorized,
+} from "@/lib/auth-session-cookie";
 
 const methodConfig = {
   bank: {
@@ -134,24 +138,32 @@ export default function WorkflowsPage() {
     isStealthMode && "blur-sm select-none"
   );
 
-  const fetchWorkflows = useCallback(async () => {
+  const fetchWorkflows = useCallback(async (
+    generation = getAuthSessionGeneration()
+  ) => {
+    if (!isAuthSessionGenerationCurrent(generation)) return;
     try {
+      const requestGeneration = getAuthSessionGeneration();
+      if (requestGeneration.id !== generation.id) return;
       const res = await fetch("/api/workflows");
+      if (!isAuthSessionGenerationCurrent(generation)) return;
       if (res.status === 401) {
-        clearDashboardDataPrefetch();
-        notifyAuthUnauthorized();
+        if (notifyAuthUnauthorized(requestGeneration)) clearDashboardDataPrefetch();
+        return;
       }
       if (res.ok) {
         const data = await res.json();
+        if (!isAuthSessionGenerationCurrent(generation)) return;
         setWorkflows(data.workflows);
       } else {
         const data = await res.json().catch(() => null);
         throw new Error(data?.error || `Failed to fetch workflows (${res.status})`);
       }
     } catch (err) {
+      if (!isAuthSessionGenerationCurrent(generation)) return;
       console.error("[Workflows] Error fetching:", err);
     } finally {
-      setLoading(false);
+      if (isAuthSessionGenerationCurrent(generation)) setLoading(false);
     }
   }, []);
 
@@ -190,6 +202,7 @@ export default function WorkflowsPage() {
 
   const handleSaveWorkflow = async () => {
     if (!workflowName.trim() || !newMethod || savingRef.current) return;
+    const generation = getAuthSessionGeneration();
     savingRef.current = true;
     requestId.current ||= crypto.randomUUID();
     setSaving(true);
@@ -210,24 +223,32 @@ export default function WorkflowsPage() {
     try {
       setSaveError("");
       parseWorkflowSchedule(schedule, workflowData.amount);
+      const requestGeneration = getAuthSessionGeneration();
+      if (requestGeneration.id !== generation.id) return;
       const res = await fetch(editingId ? `/api/workflows?id=${editingId}` : "/api/workflows", {
         method: editingId ? "PUT" : "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({...workflowData, schedule}),
       });
 
+      if (!isAuthSessionGenerationCurrent(generation)) return;
       if (res.status === 401) {
-        clearDashboardDataPrefetch();
-        notifyAuthUnauthorized();
+        if (notifyAuthUnauthorized(requestGeneration)) clearDashboardDataPrefetch();
+        return;
       }
-      if (!res.ok) throw new Error((await res.json()).error || "Could not save workflow");
+      if (!res.ok) {
+        const data = await res.json();
+        if (!isAuthSessionGenerationCurrent(generation)) return;
+        throw new Error(data.error || "Could not save workflow");
+      }
       if (res.ok) {
         clearDashboardDataPrefetch();
         resetForm();
         setDialogOpen(false);
-        await fetchWorkflows();
+        await fetchWorkflows(generation);
       }
     } catch (err) {
+      if (!isAuthSessionGenerationCurrent(generation)) return;
       setSaveError(err instanceof Error ? err.message : "Could not save workflow");
     } finally {
       savingRef.current = false;
@@ -236,20 +257,25 @@ export default function WorkflowsPage() {
   };
 
   const handleDeleteWorkflow = async (id: string) => {
+    const generation = getAuthSessionGeneration();
     try {
+      const requestGeneration = getAuthSessionGeneration();
+      if (requestGeneration.id !== generation.id) return;
       const res = await fetch(`/api/workflows?id=${id}`, {
         method: "DELETE",
       });
 
+      if (!isAuthSessionGenerationCurrent(generation)) return;
       if (res.status === 401) {
-        clearDashboardDataPrefetch();
-        notifyAuthUnauthorized();
+        if (notifyAuthUnauthorized(requestGeneration)) clearDashboardDataPrefetch();
+        return;
       }
       if (res.ok) {
         clearDashboardDataPrefetch();
-        await fetchWorkflows();
+        await fetchWorkflows(generation);
       }
     } catch (err) {
+      if (!isAuthSessionGenerationCurrent(generation)) return;
       console.error("[Workflows] Error deleting workflow:", err);
     }
   };

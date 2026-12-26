@@ -217,10 +217,6 @@ export function consumePrefetchedTransactionPage(now = Date.now) {
   return consumePrefetched(TX_LIST_KEY, now);
 }
 
-export function peekPrefetchedTransactionPage(now = Date.now) {
-  return peekPrefetched(TX_LIST_KEY, now);
-}
-
 export function consumePrefetchedAnalysisTransactions(now = Date.now) {
   return consumePrefetched(ANALYSIS_TX_KEY, now);
 }

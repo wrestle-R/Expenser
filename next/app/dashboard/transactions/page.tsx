@@ -4,7 +4,6 @@ import { fetchTransactionHistory, fetchTransactionPage } from "@/lib/fetch-trans
 import {
   clearDashboardDataPrefetch,
   consumePrefetchedTransactionPage,
-  peekPrefetchedTransactionPage,
 } from "@/lib/dashboard-data-prefetch";
 import {
   getAuthSessionGeneration,
@@ -146,22 +145,13 @@ function getCategoriesForType(
 }
 
 export default function TransactionsPage() {
-  const [initialPrefetchedPage] = useState(() =>
-    peekPrefetchedTransactionPage<Transaction>()
-  );
   const { profile } = useUserContext();
   const canSplit = profile?.paymentMethods.includes("splitwise") ?? false;
   const { isStealthMode } = useStealthMode();
   const searchParams = useSearchParams();
-  const [transactions, setTransactions] = useState<Transaction[]>(
-    () => initialPrefetchedPage?.value.transactions ?? []
-  );
-  const [nextCursor, setNextCursor] = useState<string | null>(
-    () => initialPrefetchedPage?.value.nextCursor ?? null
-  );
-  const [linkedExpenses, setLinkedExpenses] = useState<Transaction[]>(
-    () => initialPrefetchedPage?.value.linkedExpenses ?? []
-  );
+  const [transactions, setTransactions] = useState<Transaction[]>([]);
+  const [nextCursor, setNextCursor] = useState<string | null>(null);
+  const [linkedExpenses, setLinkedExpenses] = useState<Transaction[]>([]);
   const [loadingMore, setLoadingMore] = useState(false);
   const [listError, setListError] = useState("");
   const readRequest = useRef<AbortController | null>(null);
@@ -170,7 +160,7 @@ export default function TransactionsPage() {
   const [exchangeSnapshot, setExchangeSnapshot] = useState<{ rows: Transaction[]; error?: string } | null>(null);
   const [workflows, setWorkflows] = useState<IWorkflow[]>([]);
   const [userCategories, setUserCategories] = useState<UserCategory[]>([]);
-  const [loading, setLoading] = useState(() => initialPrefetchedPage === null);
+  const [loading, setLoading] = useState(true);
   const [dialogOpen, setDialogOpen] = useState(false);
 
   // Edit dialog state
@@ -281,19 +271,14 @@ export default function TransactionsPage() {
     readRequest.current = controller;
     setListError("");
     if (cursor) setLoadingMore(true);
-    else setLoadingMore(false);
+    else {
+      setLoading(true);
+      setLoadingMore(false);
+    }
     try {
-      const prefetchedPage =
-        !cursor && usePrefetch
-          ? consumePrefetchedTransactionPage<Transaction>()
-          : null;
-      const keepsInitialReadyPage =
-        prefetchedPage !== null &&
-        prefetchedPage === initialPrefetchedPage?.promise;
-      if (!cursor && !keepsInitialReadyPage) setLoading(true);
       const pagePromise =
         !cursor && usePrefetch
-          ? (prefetchedPage ??
+          ? (consumePrefetchedTransactionPage<Transaction>() ??
             fetchTransactionPage<Transaction>({
               limit: TRANSACTIONS_PER_BATCH,
               cursor,
@@ -333,7 +318,7 @@ export default function TransactionsPage() {
         setLoadingMore(false);
       }
     }
-  }, [initialPrefetchedPage]);
+  }, []);
 
   const ensureWorkflowsLoaded = useCallback(async () => {
     if (workflowsLoadedRef.current) return;

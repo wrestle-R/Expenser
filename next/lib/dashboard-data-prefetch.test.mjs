@@ -9,7 +9,6 @@ import {
   consumePrefetchedTransactionPage,
   peekPrefetchedAnalysisTransactions,
   peekPrefetchedAnalysisReconcile,
-  peekPrefetchedTransactionPage,
   prewarmDashboardRouteData,
 } from "./dashboard-data-prefetch.js";
 import { getAuthSessionGeneration } from "./auth-session-cookie.js";
@@ -36,14 +35,7 @@ test("prewarmDashboardRouteData dedupes in-flight handoff and consumes once", as
   prewarmDashboardRouteData("/dashboard/transactions", fetcher, ORIGIN, now);
 
   assert.deepEqual(urls, ["/api/transactions?limit=50&include=exchange"]);
-  assert.equal(peekPrefetchedTransactionPage(now), null, "pending data is not exposed as ready");
-  await new Promise((r) => setTimeout(r, 0));
-  const ready = peekPrefetchedTransactionPage(now);
-  assert.equal(ready.value.transactions[0]._id, "tx-1");
-  assert.equal(peekPrefetchedTransactionPage(now).promise, ready.promise);
-  const consumed = consumePrefetchedTransactionPage(now);
-  assert.equal(consumed, ready.promise);
-  const first = await consumed;
+  const first = await consumePrefetchedTransactionPage(now);
   assert.equal(first.transactions.length, 1);
   assert.equal(consumePrefetchedTransactionPage(now), null);
 });

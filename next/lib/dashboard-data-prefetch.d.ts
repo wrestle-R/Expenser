@@ -16,10 +16,6 @@ export function consumePrefetchedTransactionPage<T>(now?: () => number): Promise
   nextCursor: string | null;
   linkedExpenses: T[];
 }> | null;
-export function peekPrefetchedTransactionPage<T>(now?: () => number): {
-  promise: Promise<{ transactions: T[]; nextCursor: string | null; linkedExpenses: T[] }>;
-  value: { transactions: T[]; nextCursor: string | null; linkedExpenses: T[] };
-} | null;
 export function consumePrefetchedAnalysisTransactions<T>(now?: () => number): Promise<{
   transactions: T[];
 }> | null;

@@ -26,7 +26,8 @@ internal class LocalRecordCache {
 
     private val lock = Any()
     private val bucketVersions = HashMap<Pair<String, String>, Long>()
-    private val rowCache = HashMap<RecordKey, String>() // "" = absent sentinel
+    // A full bucket supersedes any partial lookups for the same owner and bucket.
+    private val partialRows = HashMap<Pair<String, String>, MutableMap<String, String?>>()
     private val bucketCache = HashMap<Pair<String, String>, LinkedHashMap<String, String>>()
     private var editsVersion = 0L
     private val editsCache = HashMap<Pair<String, String?>, List<CachedEdit>>()
@@ -85,15 +86,18 @@ internal class LocalRecordCache {
             bucketVersions[bucketKey] = (bucketVersions[bucketKey] ?: 0L) + 1L
         }
         for (key in tx.erased) {
-            bucketCache[key.bucketKey]?.remove(key.id)
-            rowCache[key] = ""
+            val bucket = key.bucketKey
+            val rows = bucketCache[bucket]
+            if (rows != null) rows.remove(key.id)
+            else partialRows.getOrPut(bucket) { HashMap() }[key.id] = null
         }
         for ((key, raw) in tx.written) {
-            bucketCache[key.bucketKey]?.let {
-                it.remove(key.id)
-                it[key.id] = raw
-            }
-            rowCache[key] = raw
+            val bucket = key.bucketKey
+            val rows = bucketCache[bucket]
+            if (rows != null) {
+                rows.remove(key.id)
+                rows[key.id] = raw
+            } else partialRows.getOrPut(bucket) { HashMap() }[key.id] = raw
         }
         if (tx.editsChanged) {
             editsVersion++
@@ -104,16 +108,16 @@ internal class LocalRecordCache {
 
     fun getRow(owner: String, bucket: String, id: String, load: () -> String?): String? {
         if (inTransaction() || !isCacheable(owner, bucket)) return load()
-        val key = RecordKey(owner, bucket, id)
+        val bucketKey = owner to bucket
         val versionBefore = synchronized(lock) {
-            val cached = rowCache[key]
-            if (cached != null) return if (cached.isEmpty()) null else cached
-            bucketVersions[key.bucketKey] ?: 0L
+            bucketCache[bucketKey]?.let { return it[id] }
+            partialRows[bucketKey]?.let { if (it.containsKey(id)) return it[id] }
+            bucketVersions[bucketKey] ?: 0L
         }
         val raw = load()
         if (!inTransaction()) synchronized(lock) {
-            if ((bucketVersions[key.bucketKey] ?: 0L) == versionBefore) {
-                rowCache[key] = raw.orEmpty()
+            if (bucketKey !in bucketCache && (bucketVersions[bucketKey] ?: 0L) == versionBefore) {
+                partialRows.getOrPut(bucketKey) { HashMap() }[id] = raw
             }
         }
         return raw
@@ -130,7 +134,7 @@ internal class LocalRecordCache {
         if (!inTransaction()) synchronized(lock) {
             if ((bucketVersions[bucketKey] ?: 0L) == versionBefore) {
                 bucketCache[bucketKey] = LinkedHashMap(rows)
-                for ((id, raw) in rows) rowCache[RecordKey(owner, bucket, id)] = raw
+                partialRows.remove(bucketKey)
             }
         }
         return rows

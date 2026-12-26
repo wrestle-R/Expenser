@@ -321,4 +321,37 @@ class LocalRecordCacheTest {
         // Cache must hold the committed value, never the stale read.
         assertEquals("""{"mode":"Dark"}""", db.get("u1", "settings", "theme"))
     }
+
+    @Test
+    fun fullBucketAnswersMissingRowsAndTracksReplacementsWithoutMoreReads() {
+        val db = FakeSqliteDb()
+        assertNull(db.get("a", "transactions", "x"))
+        db.tx {
+            db.write("a", "transactions", "x", "one")
+            db.write("b", "transactions", "x", "other owner")
+        }
+        assertEquals("one", db.get("a", "transactions", "x"))
+        val snapshot = db.list("a", "transactions")
+        val reads = db.dbReads
+        assertNull(db.get("a", "transactions", "missing"))
+        db.tx {
+            db.erase("a", "transactions", "x")
+            db.write("a", "transactions", "missing", "added")
+        }
+        assertNull(db.get("a", "transactions", "x"))
+        assertEquals("added", db.get("a", "transactions", "missing"))
+        assertEquals("other owner", db.get("b", "transactions", "x"))
+        assertEquals(mapOf("x" to "one"), snapshot)
+        assertEquals(reads, db.dbReads)
+    }
+
+    @Test
+    fun rowReadCannotRepublishPartialStateAfterBucketWasLoaded() {
+        val cache = LocalRecordCache()
+        cache.getRow("a", "transactions", "x") {
+            cache.getBucket("a", "transactions") { linkedMapOf("x" to "current") }
+            "earlier"
+        }
+        assertEquals("current", cache.getRow("a", "transactions", "x") { error("unexpected read") })
+    }
 }

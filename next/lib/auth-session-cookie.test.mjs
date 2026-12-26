@@ -61,6 +61,32 @@ test("getSupabaseSessionCookieState ignores cookies from other Supabase projects
   }
 });
 
+test("missing Supabase config does not identify or clear session cookies", () => {
+  const previousUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  delete process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const writes = [];
+  globalThis.document = {
+    get cookie() {
+      return "sb-configured-project-auth-token=synthetic-session";
+    },
+    set cookie(value) {
+      writes.push(value);
+    },
+  };
+  try {
+    assert.deepEqual(
+      getSupabaseSessionCookieState("sb-configured-project-auth-token=synthetic-session"),
+      { present: false, signature: null, userId: null }
+    );
+    clearSupabaseSessionCookies();
+    assert.deepEqual(writes, []);
+  } finally {
+    delete globalThis.document;
+    if (previousUrl === undefined) delete process.env.NEXT_PUBLIC_SUPABASE_URL;
+    else process.env.NEXT_PUBLIC_SUPABASE_URL = previousUrl;
+  }
+});
+
 test("clearSupabaseSessionCookies expires only the configured project's cookie chunks", () => {
   const previousUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
   process.env.NEXT_PUBLIC_SUPABASE_URL = "https://configured-project.supabase.co";
@@ -135,7 +161,12 @@ test("notifyAuthUnauthorized dispatches only for the initiating active generatio
     const userBGeneration = getAuthSessionGeneration();
     assert.equal(notifyAuthUnauthorized(userBGeneration), true);
     assert.equal(events.length, 1);
-    assert.equal(events[0].detail.generation, userBGeneration);
+    assert.deepEqual(events[0].detail, {
+      generationId: userBGeneration.id,
+    });
+    const eventPayload = JSON.stringify(events[0].detail);
+    assert.equal(eventPayload.includes(userBGeneration.signature), false);
+    assert.equal(eventPayload.includes(userBGeneration.userId), false);
   } finally {
     if (previousCookie === undefined) delete globalThis.document;
     else globalThis.document = previousCookie;

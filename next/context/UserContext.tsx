@@ -589,11 +589,10 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
     };
 
     const onAuthUnauthorized = (event: Event) => {
-      const generation = (
-        event as CustomEvent<{ generation?: AuthSessionGeneration }>
-      ).detail
-        ?.generation;
-      if (generation && isAuthSessionGenerationCurrent(generation)) {
+      const generationId = (
+        event as CustomEvent<{ generationId?: number }>
+      ).detail?.generationId;
+      if (generationId === getAuthSessionGeneration().id) {
         invalidateSessionState();
       }
     };

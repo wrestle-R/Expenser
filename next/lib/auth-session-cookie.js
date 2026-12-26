@@ -152,7 +152,9 @@ export function notifyAuthUnauthorized(generation) {
   }
   if (typeof window !== "undefined") {
     window.dispatchEvent(
-      new CustomEvent(AUTH_UNAUTHORIZED_EVENT, { detail: { generation } })
+      new CustomEvent(AUTH_UNAUTHORIZED_EVENT, {
+        detail: { generationId: current.id },
+      })
     );
   }
   return true;

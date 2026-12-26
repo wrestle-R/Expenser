@@ -34,6 +34,40 @@ class FinancialSmsCandidateDetectorTest {
   }
 
   @Test
+  fun preservesCompletedActionAndPromotionPrecedence() {
+    assertTrue(FinancialSmsCandidateDetector.isCandidate("Special cashback offer: Rs 400 debited from account"))
+    assertFalse(FinancialSmsCandidateDetector.isCandidate("Special cashback offer: Rs 400 available in account"))
+    assertTrue(FinancialSmsCandidateDetector.isCandidate("OTP notice: Rs 400 credited to account"))
+    assertTrue(FinancialSmsCandidateDetector.isCandidate("Cashback offer: lien marked on your account"))
+    assertTrue(FinancialSmsCandidateDetector.isCandidate("Cashback offer: lien marked for your future account"))
+    assertTrue(FinancialSmsCandidateDetector.isCandidate("Book your information session; Rs 400 paid to account"))
+    assertFalse(FinancialSmsCandidateDetector.isCandidate("Book your information session; Rs 400 available"))
+  }
+
+  @Test
+  fun preservesWhitespaceAndUnicodeMessageHandling() {
+    assertTrue(FinancialSmsCandidateDetector.isCandidate("A/c XX4455\n\tdebited   Rs. 10 via UPI"))
+    assertFalse(FinancialSmsCandidateDetector.isCandidate("You have a\nnew message"))
+    assertTrue(FinancialSmsCandidateDetector.isCandidate("₹1,250.50 debited from A/c XX44"))
+    assertTrue(FinancialSmsCandidateDetector.isCandidate("Lien of INR 500 marked on your account"))
+  }
+
+  @Test
+  fun matchesPlatformWhitespaceRules() {
+    val spaces = Regex("\\s+")
+    for (gap in listOf(" ", "  ", "\t", "\r\n", "\u00a0", "\u2003", "\u202f", "\u3000")) {
+      val message = "Account credited INR${gap}400"
+      val normalized = message.replace(spaces, " ").trim()
+      assertEquals(normalized == "Account credited INR 400", FinancialSmsCandidateDetector.isCandidate(message))
+      assertTrue(FinancialSmsCandidateDetector.isCandidate("${gap}₹400 debited from account${gap}"))
+      assertFalse(FinancialSmsCandidateDetector.isCandidate("Login OTP${gap}for account INR 400"))
+    }
+    assertFalse(FinancialSmsCandidateDetector.isCandidate("    lien    "))
+    assertTrue(FinancialSmsCandidateDetector.isCandidate("A/c credited by 500 on Monday"))
+    assertTrue(FinancialSmsCandidateDetector.isCandidate("Paid 1,250.50 INR by card"))
+  }
+
+  @Test
   fun selectsMessagingTextBeforeFallbackExtras() {
     assertEquals(
       "Latest debit INR 100",

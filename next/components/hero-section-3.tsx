@@ -13,7 +13,6 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
-import { Separator } from "@/components/ui/separator";
 import { HeroCta } from "./hero-cta";
 import { HeroHeader } from "./header";
 
@@ -81,7 +80,12 @@ export default function HeroSection() {
                     </li>
                   ))}
                 </ul>
-                <Separator className="my-4 sm:my-6" />
+                <div
+                  role="separator"
+                  aria-orientation="horizontal"
+                  data-slot="separator"
+                  className="bg-border shrink-0 h-px w-full my-4 sm:my-6"
+                />
                 <div className="flex items-center justify-between gap-3">
                   <p className="text-sm text-muted-foreground">Total balance</p>
                   <p className="font-mono text-2xl font-semibold tracking-tight tabular-nums sm:text-3xl">₹24,500</p>

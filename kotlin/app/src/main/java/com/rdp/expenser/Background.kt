@@ -37,6 +37,7 @@ import java.util.concurrent.TimeUnit
 
 class ExpenserApp : Application() {
     internal val data by lazy { LocalData(this) }
+    internal val widgetRows by lazy { TransactionWidgetRows(data) }
     internal val remote by lazy { Remote(data) }
     internal val updater by lazy { AppUpdater(this) }
     internal val syncLock = Mutex()

@@ -41,71 +41,9 @@ internal data class Edit(
 
 internal class LocalData(context: Context) : SQLiteOpenHelper(context, "expenser.db", null, 2) {
     val revision = MutableStateFlow(0L)
-    @Volatile var transactionRevision = 0L
-        private set
-
-    private val cacheLock = Any()
-    private val bucketVersions = HashMap<Pair<String, String>, Long>()
-    private val rowCache = HashMap<Triple<String, String, String>, String>() // "" = absent sentinel
-    private val bucketCache = HashMap<Pair<String, String>, LinkedHashMap<String, String>>()
-    @Volatile private var editsVersion = 0L
-    private val editsCache = HashMap<String, Pair<Long, List<Edit>>>()
-
-    private class TxMutations {
-        val written = HashMap<Triple<String, String, String>, String>()
-        val erased = HashSet<Triple<String, String, String>>()
-        val touchedBuckets = HashSet<Pair<String, String>>()
-        var editsChanged = false
-        var transactionsChanged = false
-    }
-
-    private val activeTx = ThreadLocal<TxMutations?>()
-
-    private fun bucketVersionLocked(owner: String, bucket: String): Long =
-        bucketVersions[owner to bucket] ?: 0L
-
-    private fun recordWrite(owner: String, bucket: String, id: String, serialized: String) {
-        val tx = activeTx.get() ?: return
-        val key = Triple(owner, bucket, id)
-        val bucketKey = owner to bucket
-        tx.erased.remove(key)
-        tx.written[key] = serialized
-        tx.touchedBuckets.add(bucketKey)
-        if (bucket == "transactions") tx.transactionsChanged = true
-    }
-
-    private fun recordErase(owner: String, bucket: String, id: String) {
-        val tx = activeTx.get() ?: return
-        val key = Triple(owner, bucket, id)
-        val bucketKey = owner to bucket
-        tx.written.remove(key)
-        tx.erased.add(key)
-        tx.touchedBuckets.add(bucketKey)
-        if (bucket == "transactions") tx.transactionsChanged = true
-    }
-
-    private fun applyMutations(tx: TxMutations) = synchronized(cacheLock) {
-        for (bucketKey in tx.touchedBuckets) {
-            bucketVersions[bucketKey] = (bucketVersions[bucketKey] ?: 0L) + 1L
-            if (bucketKey.second != "sms") {
-                val cached = bucketCache[bucketKey]
-                if (cached != null) {
-                    for (key in tx.erased) if (key.first == bucketKey.first && key.second == bucketKey.second) cached.remove(key.third)
-                    for ((key, raw) in tx.written) if (key.first == bucketKey.first && key.second == bucketKey.second) {
-                        cached.remove(key.third)
-                        cached[key.third] = raw
-                    }
-                }
-            }
-        }
-        for (key in tx.erased) if (key.second != "sms") rowCache[key] = ""
-        for ((key, raw) in tx.written) if (key.second != "sms") rowCache[key] = raw
-        if (tx.editsChanged) {
-            editsVersion++
-            editsCache.clear()
-        }
-        if (tx.transactionsChanged) transactionRevision++
-    }
+    private val cache = LocalRecordCache()
+    val transactionRevision: Long
+        get() = cache.transactionRevision
 
     init {
         setWriteAheadLoggingEnabled(true)
@@ -137,22 +75,6 @@ internal class LocalData(context: Context) : SQLiteOpenHelper(context, "expenser
         db.execSQL("CREATE INDEX edits_owner_bucket_id ON edits(owner,bucket,id)")
     }
 
-    private fun seal(record: JSONObject, scope: String): ByteArray {
-        val cipher = Cipher.getInstance("AES/GCM/NoPadding").apply {
-            init(Cipher.ENCRYPT_MODE, key)
-            updateAAD(scope.toByteArray())
-        }
-        return cipher.iv + cipher.doFinal(record.toString().toByteArray())
-    }
-
-    private fun unseal(bytes: ByteArray, scope: String): JSONObject {
-        val cipher = Cipher.getInstance("AES/GCM/NoPadding").apply {
-            init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, bytes, 0, 12))
-            updateAAD(scope.toByteArray())
-        }
-        return JSONObject(cipher.doFinal(bytes, 12, bytes.size - 12).decodeToString())
-    }
-
     private fun write(db: SQLiteDatabase, owner: String, bucket: String, id: String, value: JSONObject) {
         val serialized = value.toString()
         db.insertWithOnConflict("records", null, ContentValues().apply {
@@ -161,7 +83,7 @@ internal class LocalData(context: Context) : SQLiteOpenHelper(context, "expenser
             put("id", id)
             put("payload", seal(serialized, "$owner/$bucket/$id"))
         }, SQLiteDatabase.CONFLICT_REPLACE).also { check(it != -1L) }
-        recordWrite(owner, bucket, id, serialized)
+        cache.recordWrite(owner, bucket, id, serialized)
     }
 
     private fun seal(serialized: String, scope: String): ByteArray {
@@ -182,65 +104,39 @@ internal class LocalData(context: Context) : SQLiteOpenHelper(context, "expenser
 
     private fun erase(db: SQLiteDatabase, owner: String, bucket: String, id: String) {
         db.delete("records", "owner=? AND bucket=? AND id=?", arrayOf(owner, bucket, id))
-        recordErase(owner, bucket, id)
+        cache.recordErase(owner, bucket, id)
     }
 
-    private fun loadBucketRaw(owner: String, bucket: String): LinkedHashMap<String, String> {
-        val bucketKey = owner to bucket
-        val versionBefore = synchronized(cacheLock) {
-            if (bucket != "sms") bucketCache[bucketKey]?.let { return LinkedHashMap(it) }
-            bucketVersionLocked(owner, bucket)
-        }
-        val rows = LinkedHashMap<String, String>()
-        readableDatabase.query("records", arrayOf("id", "payload"), "owner=? AND bucket=?",
-            arrayOf(owner, bucket), null, null, "rowid").use { cursor ->
-            while (cursor.moveToNext()) {
-                val id = cursor.getString(0)
-                rows[id] = unsealText(cursor.getBlob(1), "$owner/$bucket/$id")
+    private fun loadBucketRaw(owner: String, bucket: String): LinkedHashMap<String, String> =
+        cache.getBucket(owner, bucket) {
+            val rows = LinkedHashMap<String, String>()
+            readableDatabase.query("records", arrayOf("id", "payload"), "owner=? AND bucket=?",
+                arrayOf(owner, bucket), null, null, "rowid").use { cursor ->
+                while (cursor.moveToNext()) {
+                    val id = cursor.getString(0)
+                    rows[id] = unsealText(cursor.getBlob(1), "$owner/$bucket/$id")
+                }
             }
+            rows
         }
-        if (bucket != "sms" && activeTx.get() == null) synchronized(cacheLock) {
-            if (bucketVersionLocked(owner, bucket) == versionBefore) {
-                bucketCache[bucketKey] = LinkedHashMap(rows)
-                for ((id, raw) in rows) rowCache[Triple(owner, bucket, id)] = raw
-            }
-        }
-        return rows
-    }
 
     fun list(owner: String, bucket: String): List<JSONObject> =
         loadBucketRaw(owner, bucket).values.map(::JSONObject)
 
-    fun idSet(owner: String, bucket: String): Set<String> {
-        if (bucket != "sms") synchronized(cacheLock) {
-            bucketCache[owner to bucket]?.let { return HashSet(it.keys) }
-        }
-        return readableDatabase.query("records", arrayOf("id"), "owner=? AND bucket=?",
+    fun idSet(owner: String, bucket: String): Set<String> = cache.getIdSet(owner, bucket) {
+        readableDatabase.query("records", arrayOf("id"), "owner=? AND bucket=?",
             arrayOf(owner, bucket), null, null, null).use { cursor ->
             buildSet { while (cursor.moveToNext()) add(cursor.getString(0)) }
         }
     }
 
-    fun get(owner: String, bucket: String, id: String): JSONObject? {
-        val key = Triple(owner, bucket, id)
-        val versionBefore = synchronized(cacheLock) {
-            if (bucket != "sms") {
-                val cached = rowCache[key]
-                if (cached != null) return if (cached.isEmpty()) null else JSONObject(cached)
+    fun get(owner: String, bucket: String, id: String): JSONObject? =
+        cache.getRow(owner, bucket, id) {
+            readableDatabase.query("records", arrayOf("payload"), "owner=? AND bucket=? AND id=?",
+                arrayOf(owner, bucket, id), null, null, null).use {
+                if (it.moveToFirst()) unsealText(it.getBlob(0), "$owner/$bucket/$id") else null
             }
-            bucketVersionLocked(owner, bucket)
-        }
-        val raw = readableDatabase.query("records", arrayOf("payload"), "owner=? AND bucket=? AND id=?",
-            arrayOf(owner, bucket, id), null, null, null).use {
-            if (it.moveToFirst()) unsealText(it.getBlob(0), "$owner/$bucket/$id") else null
-        }
-        if (bucket != "sms" && activeTx.get() == null) synchronized(cacheLock) {
-            if (bucketVersionLocked(owner, bucket) == versionBefore) {
-                rowCache[key] = raw.orEmpty()
-            }
-        }
-        return raw?.let(::JSONObject)
-    }
+        }?.let(::JSONObject)
 
     fun put(owner: String, bucket: String, id: String, value: JSONObject) = transaction {
         write(it, owner, bucket, id, value)
@@ -254,11 +150,8 @@ internal class LocalData(context: Context) : SQLiteOpenHelper(context, "expenser
     fun pendingSms(owner: String) = count(owner, "sms_pending")
     fun reviewCount(owner: String) = count(owner, "reviews")
 
-    private fun count(owner: String, bucket: String): Int {
-        if (bucket != "sms") synchronized(cacheLock) {
-            bucketCache[owner to bucket]?.let { return it.size }
-        }
-        return readableDatabase.rawQuery(
+    private fun count(owner: String, bucket: String): Int = cache.getCount(owner, bucket) {
+        readableDatabase.rawQuery(
             "SELECT count(*) FROM records WHERE owner=? AND bucket=?", arrayOf(owner, bucket)
         ).use { it.moveToFirst(); it.getInt(0) }
     }
@@ -376,7 +269,7 @@ internal class LocalData(context: Context) : SQLiteOpenHelper(context, "expenser
             put("verb", verb)
             put("payload", seal(body.toString(), "$owner/$bucket/$id/$verb"))
         })
-        activeTx.get()?.editsChanged = true
+        cache.recordEditsChanged()
     }
 
     fun importLegacy(owner: String, session: JSONObject, records: Map<String, List<JSONObject>>, edits: List<Edit>) =
@@ -420,30 +313,25 @@ internal class LocalData(context: Context) : SQLiteOpenHelper(context, "expenser
         }
 
     fun edits(owner: String, bucket: String? = null): List<Edit> {
-        val versionBefore = synchronized(cacheLock) {
-            val cached = editsCache[owner]
-            if (cached != null && cached.first == editsVersion) {
-                return if (bucket == null) cached.second else cached.second.filter { it.table == bucket }
-            }
-            editsVersion
-        }
-        val rows = readableDatabase.query(
-            "edits", arrayOf("seq", "bucket", "id", "verb", "payload"), "owner=?",
-            arrayOf(owner), null, null, "seq"
-        ).use { cursor ->
-            buildList {
-                while (cursor.moveToNext()) {
-                    val rowBucket = cursor.getString(1)
-                    val id = cursor.getString(2)
-                    val verb = cursor.getString(3)
-                    add(Edit(cursor.getLong(0), rowBucket, id, verb, unseal(cursor.getBlob(4), "$owner/$rowBucket/$id/$verb")))
+        val cached = cache.getEdits(owner, bucket) {
+            readableDatabase.query(
+                "edits", arrayOf("seq", "bucket", "id", "verb", "payload"),
+                if (bucket == null) "owner=?" else "owner=? AND bucket=?",
+                if (bucket == null) arrayOf(owner) else arrayOf(owner, bucket), null, null, "seq"
+            ).use { cursor ->
+                buildList {
+                    while (cursor.moveToNext()) {
+                        val rowBucket = cursor.getString(1)
+                        val id = cursor.getString(2)
+                        val verb = cursor.getString(3)
+                        add(CachedEdit(cursor.getLong(0), rowBucket, id, verb, unsealText(cursor.getBlob(4), "$owner/$rowBucket/$id/$verb")))
+                    }
                 }
             }
         }
-        synchronized(cacheLock) {
-            if (editsVersion == versionBefore) editsCache[owner] = versionBefore to rows
+        return cached.map { row ->
+            Edit(row.seq, row.table, row.id, row.verb, JSONObject(row.bodyJson))
         }
-        return if (bucket == null) rows else rows.filter { it.table == bucket }
     }
 
     private fun hasPendingEdit(db: SQLiteDatabase, owner: String, bucket: String, id: String): Boolean =
@@ -457,7 +345,7 @@ internal class LocalData(context: Context) : SQLiteOpenHelper(context, "expenser
                 "bucket" to edit.table, "local" to edit.id, "remote" to remoteId))
         }
         db.delete("edits", "seq=? AND owner=?", arrayOf(edit.seq.toString(), owner))
-        activeTx.get()?.editsChanged = true
+        cache.recordEditsChanged()
         if (row != null && !hasPendingEdit(db, owner, edit.table, edit.id)) {
             val value = row.copy().put("_id", edit.id)
             if (edit.table == "transactions" && edit.body.text("exchangeExpenseId").isNotEmpty()) {
@@ -517,20 +405,19 @@ internal class LocalData(context: Context) : SQLiteOpenHelper(context, "expenser
     @Synchronized
     private fun transactionIfChanged(action: (SQLiteDatabase) -> Boolean) {
         val db = writableDatabase
-        val tx = TxMutations()
-        activeTx.set(tx)
-        db.beginTransactionNonExclusive()
+        cache.beginTx()
+        var begun = false
         val changed: Boolean
         var committed = false
         try {
+            db.beginTransactionNonExclusive()
+            begun = true
             changed = action(db)
             db.setTransactionSuccessful()
             committed = true
         } finally {
-            db.endTransaction()
-            activeTx.remove()
+            cache.endTx(committed) { if (begun) db.endTransaction() }
         }
-        if (committed) applyMutations(tx)
         if (changed) revision.value++
     }
 }

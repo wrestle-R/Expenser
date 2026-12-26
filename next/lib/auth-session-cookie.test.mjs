@@ -37,6 +37,20 @@ test("getSupabaseSessionCookieState detects missing, single, and chunked cookies
   assert.notEqual(stateA.signature, stateB.signature);
 });
 
+test("mutating one session snapshot cannot change later reads of the same cookie", () => {
+  const value = encodeCookie({ user: { id: "original" } });
+  const cookie = `sb-127-auth-token=${value}`;
+  const expected = { present: true, signature: cookie, userId: "original" };
+  for (let i = 0; i < 2; i++) {
+    const snapshot = getSupabaseSessionCookieState(cookie);
+    assert.deepEqual(snapshot, expected);
+    snapshot.userId = "different";
+    snapshot.signature = null;
+    snapshot.present = false;
+  }
+  assert.deepEqual(getSupabaseSessionCookieState(cookie), expected);
+});
+
 test("getSupabaseSessionCookieState ignores cookies from other Supabase projects", () => {
   const previousUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
   process.env.NEXT_PUBLIC_SUPABASE_URL = "https://configured-project.supabase.co";

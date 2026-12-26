@@ -18,8 +18,7 @@ function getSupabaseAuthCookieName() {
   }
 }
 
-function getAuthCookieEntries(cookieString) {
-  const cookieName = getSupabaseAuthCookieName();
+function getAuthCookieEntries(cookieString, cookieName = getSupabaseAuthCookieName()) {
   if (!cookieName || typeof cookieString !== "string" || !cookieString) {
     return [];
   }
@@ -68,23 +67,20 @@ function tryExtractSessionUserId(rawCookieValue) {
   }
 }
 
-let cachedCookieName = null;
-let cachedCookieString = null;
-let cachedCookieState = null;
+let cachedSession = null;
 
 export function getSupabaseSessionCookieState(
   cookieString = typeof document !== "undefined" ? document.cookie : ""
 ) {
   const cookieName = getSupabaseAuthCookieName();
   if (
-    typeof cookieString === "string" &&
-    cookieString === cachedCookieString &&
-    cookieName === cachedCookieName &&
-    cachedCookieState !== null
+    cachedSession &&
+    cookieString === cachedSession.cookieString &&
+    cookieName === cachedSession.cookieName
   ) {
-    return cachedCookieState;
+    return { ...cachedSession.state };
   }
-  const parts = getAuthCookieEntries(cookieString);
+  const parts = getAuthCookieEntries(cookieString, cookieName);
   let state;
   if (parts.length === 0) {
     state = { present: false, signature: null, userId: null };
@@ -96,11 +92,9 @@ export function getSupabaseSessionCookieState(
     state = { present: true, signature, userId };
   }
   if (typeof cookieString === "string") {
-    cachedCookieName = cookieName;
-    cachedCookieString = cookieString;
-    cachedCookieState = state;
+    cachedSession = { cookieName, cookieString, state };
   }
-  return state;
+  return { ...state };
 }
 
 function observeCookieState(state) {
@@ -150,6 +144,7 @@ export function advanceAuthSessionGeneration() {
 }
 
 export function clearSupabaseSessionCookies() {
+  cachedSession = null;
   if (typeof document === "undefined" || typeof document.cookie !== "string") {
     return;
   }

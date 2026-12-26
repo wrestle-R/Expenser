@@ -7,6 +7,9 @@ import {
   consumePrefetchedAnalysisTransactions,
   consumePrefetchedRecentTransactions,
   consumePrefetchedTransactionPage,
+  peekPrefetchedAnalysisTransactions,
+  peekPrefetchedAnalysisReconcile,
+  peekPrefetchedTransactionPage,
   prewarmDashboardRouteData,
 } from "./dashboard-data-prefetch.js";
 import { getAuthSessionGeneration } from "./auth-session-cookie.js";
@@ -33,7 +36,14 @@ test("prewarmDashboardRouteData dedupes in-flight handoff and consumes once", as
   prewarmDashboardRouteData("/dashboard/transactions", fetcher, ORIGIN, now);
 
   assert.deepEqual(urls, ["/api/transactions?limit=50&include=exchange"]);
-  const first = await consumePrefetchedTransactionPage(now);
+  assert.equal(peekPrefetchedTransactionPage(now), null, "pending data is not exposed as ready");
+  await new Promise((r) => setTimeout(r, 0));
+  const ready = peekPrefetchedTransactionPage(now);
+  assert.equal(ready.value.transactions[0]._id, "tx-1");
+  assert.equal(peekPrefetchedTransactionPage(now).promise, ready.promise);
+  const consumed = consumePrefetchedTransactionPage(now);
+  assert.equal(consumed, ready.promise);
+  const first = await consumed;
   assert.equal(first.transactions.length, 1);
   assert.equal(consumePrefetchedTransactionPage(now), null);
 });
@@ -61,6 +71,29 @@ test("handoff entries expire after TTL and ignore external origins", async () =>
   assert.equal(consumePrefetchedRecentTransactions(now), null);
 });
 
+test("resolved analysis snapshots stay peekable until the one-time effects consume them", async () => {
+  clearDashboardDataPrefetch();
+  const fetcher = async (url) => ({
+    ok: true,
+    status: 200,
+    json: async () => url.includes("reconcile")
+      ? { history: [{ _id: "history-1" }], stats: { totalCount: 1 } }
+      : { transactions: [{ _id: "analysis-tx-1" }] },
+  });
+  const now = () => 1000;
+
+  prewarmDashboardRouteData("/dashboard/analysis", fetcher, ORIGIN, now);
+  await new Promise((r) => setTimeout(r, 0));
+  const transactions = peekPrefetchedAnalysisTransactions(now);
+  const reconcile = peekPrefetchedAnalysisReconcile(now);
+  assert.equal(transactions.value.transactions[0]._id, "analysis-tx-1");
+  assert.equal(reconcile.value.history[0]._id, "history-1");
+  assert.equal(consumePrefetchedAnalysisTransactions(now), transactions.promise);
+  assert.equal(consumePrefetchedAnalysisReconcile(now), reconcile.promise);
+  assert.equal(peekPrefetchedAnalysisTransactions(now), null);
+  assert.equal(peekPrefetchedAnalysisReconcile(now), null);
+});
+
 test("401 reconcile response clears all prefetched entries and failed requests evict themselves", async () => {
   clearDashboardDataPrefetch();
   const fetcher = async (url) => {
@@ -73,9 +106,12 @@ test("401 reconcile response clears all prefetched entries and failed requests e
   let clock = 1000;
   const now = () => clock;
   prewarmDashboardRouteData("/dashboard/analysis", fetcher, ORIGIN, now);
+  assert.equal(peekPrefetchedAnalysisTransactions(now), null, "pending data is not exposed as ready");
+  assert.equal(peekPrefetchedAnalysisReconcile(now), null, "pending reconciliation is not exposed as ready");
   await new Promise((r) => setTimeout(r, 10));
   assert.equal(consumePrefetchedAnalysisReconcile(now), null);
   assert.equal(consumePrefetchedAnalysisTransactions(now), null);
+  assert.equal(peekPrefetchedAnalysisTransactions(now), null, "failed reconciliation invalidates the ready snapshot");
 });
 
 test("clearDashboardDataPrefetch drops all pending entries", () => {

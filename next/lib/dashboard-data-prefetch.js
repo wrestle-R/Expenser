@@ -54,6 +54,14 @@ function getOrStart(key, loader, generation, now = Date.now) {
     return existing.promise;
   }
   const startEpoch = prefetchEpoch;
+  const entry = {
+    at: ts,
+    epoch: startEpoch,
+    generation,
+    promise: null,
+    status: "pending",
+    value: undefined,
+  };
   const promise = loader()
     .then((result) => {
       if (
@@ -62,6 +70,8 @@ function getOrStart(key, loader, generation, now = Date.now) {
       ) {
         throw sessionChangedError();
       }
+      entry.status = "fulfilled";
+      entry.value = result;
       return result;
     })
     .catch((err) => {
@@ -75,7 +85,8 @@ function getOrStart(key, loader, generation, now = Date.now) {
       }
       throw err;
     });
-  cache.set(key, { at: ts, epoch: startEpoch, generation, promise });
+  entry.promise = promise;
+  cache.set(key, entry);
   return promise;
 }
 
@@ -105,6 +116,20 @@ export function consumePrefetched(key, now = Date.now) {
     return null;
   }
   return entry.promise;
+}
+
+export function peekPrefetched(key, now = Date.now) {
+  const entry = cache.get(key);
+  if (
+    !entry ||
+    entry.status !== "fulfilled" ||
+    entry.epoch !== prefetchEpoch ||
+    entry.generation.id !== getAuthSessionGeneration().id ||
+    now() - entry.at > HANDOFF_TTL_MS
+  ) {
+    return null;
+  }
+  return { promise: entry.promise, value: entry.value };
 }
 
 export function prewarmDashboardRouteData(
@@ -192,12 +217,24 @@ export function consumePrefetchedTransactionPage(now = Date.now) {
   return consumePrefetched(TX_LIST_KEY, now);
 }
 
+export function peekPrefetchedTransactionPage(now = Date.now) {
+  return peekPrefetched(TX_LIST_KEY, now);
+}
+
 export function consumePrefetchedAnalysisTransactions(now = Date.now) {
   return consumePrefetched(ANALYSIS_TX_KEY, now);
 }
 
+export function peekPrefetchedAnalysisTransactions(now = Date.now) {
+  return peekPrefetched(ANALYSIS_TX_KEY, now);
+}
+
 export function consumePrefetchedAnalysisReconcile(now = Date.now) {
   return consumePrefetched(ANALYSIS_RECONCILE_KEY, now);
+}
+
+export function peekPrefetchedAnalysisReconcile(now = Date.now) {
+  return peekPrefetched(ANALYSIS_RECONCILE_KEY, now);
 }
 
 export function consumePrefetchedRecentTransactions(now = Date.now) {

@@ -5,6 +5,8 @@ import {
   clearDashboardDataPrefetch,
   consumePrefetchedAnalysisReconcile,
   consumePrefetchedAnalysisTransactions,
+  peekPrefetchedAnalysisReconcile,
+  peekPrefetchedAnalysisTransactions,
 } from "@/lib/dashboard-data-prefetch";
 import {
   type AuthSessionGeneration,
@@ -130,13 +132,29 @@ async function fetchReconciliationHistory(
 }
 
 export default function AnalysisPage() {
+  const [initialPrefetchedTransactions] = useState(() =>
+    peekPrefetchedAnalysisTransactions<Transaction>()
+  );
+  const [initialPrefetchedReconcile] = useState(() =>
+    peekPrefetchedAnalysisReconcile()
+  );
   const { isStealthMode } = useStealthMode();
-  const [transactions, setTransactions] = useState<Transaction[]>([]);
-  const [balanceHistory, setBalanceHistory] = useState<BalanceHistoryItem[]>([]);
-  const [balanceStats, setBalanceStats] = useState<BalanceStats | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [transactions, setTransactions] = useState<Transaction[]>(
+    () => initialPrefetchedTransactions?.value.transactions ?? []
+  );
+  const [balanceHistory, setBalanceHistory] = useState<BalanceHistoryItem[]>(
+    () => initialPrefetchedReconcile?.value.history ?? []
+  );
+  const [balanceStats, setBalanceStats] = useState<BalanceStats | null>(
+    () => initialPrefetchedReconcile?.value.stats ?? null
+  );
+  const [loading, setLoading] = useState(
+    () => initialPrefetchedTransactions === null
+  );
   const [analysisError, setAnalysisError] = useState(false);
-  const [balanceStatus, setBalanceStatus] = useState<"loading" | "ready" | "error">("loading");
+  const [balanceStatus, setBalanceStatus] = useState<"loading" | "ready" | "error">(
+    () => (initialPrefetchedReconcile === null ? "loading" : "ready")
+  );
   const [monthOverride, setSelectedMonth] = useState("");
   const [selectedPaymentMethod, setSelectedPaymentMethod] = useState<string>("all");
   const [selectedCategory, setSelectedCategory] = useState<string>("all");
@@ -148,8 +166,16 @@ export default function AnalysisPage() {
     const { signal } = controller;
     const generation = getAuthSessionGeneration();
 
+    const prefetchedTransactions =
+      consumePrefetchedAnalysisTransactions<Transaction>();
+    if (
+      prefetchedTransactions === null ||
+      prefetchedTransactions !== initialPrefetchedTransactions?.promise
+    ) {
+      setLoading(true);
+    }
     const txPromise =
-      consumePrefetchedAnalysisTransactions<Transaction>() ??
+      prefetchedTransactions ??
       fetchTransactionHistory<Transaction>(fetch, {
         signal,
         authSessionGeneration: generation,
@@ -172,8 +198,15 @@ export default function AnalysisPage() {
         }
       });
 
+    const prefetchedReconcile = consumePrefetchedAnalysisReconcile();
+    if (
+      prefetchedReconcile === null ||
+      prefetchedReconcile !== initialPrefetchedReconcile?.promise
+    ) {
+      setBalanceStatus("loading");
+    }
     const reconcilePromise =
-      consumePrefetchedAnalysisReconcile() ??
+      prefetchedReconcile ??
       fetchReconciliationHistory(signal, generation);
 
     void reconcilePromise

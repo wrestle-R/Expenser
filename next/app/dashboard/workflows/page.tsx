@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState, useEffect, useCallback, useRef } from "react";
+import dynamic from "next/dynamic";
 import { useUserContext } from "@/context/UserContext";
 import { useStealthMode } from "@/context/StealthContext";
 import { Card } from "@/components/ui/card";
@@ -79,8 +80,12 @@ function getCategoriesForType(type: "income" | "expense") {
   return type === "income" ? INCOME_CATEGORIES : EXPENSE_CATEGORIES;
 }
 
-import { ScheduleEditor } from "@/components/workflows/schedule-editor";
 import { describeWorkflowSchedule, parseWorkflowSchedule, type WorkflowSchedule } from "@/lib/workflow-schedule";
+
+const ScheduleEditor = dynamic(
+  () => import("@/components/workflows/schedule-editor").then((m) => m.ScheduleEditor),
+  { ssr: false }
+);
 
 interface IWorkflow {
   schedule?: WorkflowSchedule | null;
@@ -133,7 +138,6 @@ export default function WorkflowsPage() {
       if (res.ok) {
         const data = await res.json();
         setWorkflows(data.workflows);
-        console.log("[Workflows] Fetched", data.workflows.length, "workflows");
       } else {
         const data = await res.json().catch(() => null);
         throw new Error(data?.error || `Failed to fetch workflows (${res.status})`);
@@ -208,7 +212,6 @@ export default function WorkflowsPage() {
 
       if (!res.ok) throw new Error((await res.json()).error || "Could not save workflow");
       if (res.ok) {
-        console.log("[Workflows] Workflow saved successfully");
         resetForm();
         setDialogOpen(false);
         await fetchWorkflows();
@@ -228,7 +231,6 @@ export default function WorkflowsPage() {
       });
 
       if (res.ok) {
-        console.log("[Workflows] Workflow deleted successfully");
         await fetchWorkflows();
       }
     } catch (err) {
@@ -421,7 +423,7 @@ export default function WorkflowsPage() {
                 </div>
               )}
 
-              <ScheduleEditor value={schedule} onChange={setSchedule} />
+              {dialogOpen ? <ScheduleEditor value={schedule} onChange={setSchedule} /> : null}
               {saveError && <p role="alert" className="text-sm text-destructive">{saveError}</p>}
               <Button
                 className="w-full"

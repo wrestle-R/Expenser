@@ -1,12 +1,12 @@
 "use client";
 
-import React, { useEffect } from "react";
+import React, { useEffect, useState } from "react";
 import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
 import { StealthProvider } from "@/context/StealthContext";
 import { ShortcutProvider } from "@/context/ShortcutContext";
 import { useUserContext } from "@/context/UserContext";
-import { TooltipProvider } from "@/components/ui/tooltip";
+import { DASHBOARD_TUTORIAL_REPLAY_EVENT } from "@/lib/dashboard-tutorial";
 import {
   SidebarProvider,
   SidebarInset,
@@ -31,6 +31,13 @@ export default function DashboardLayout({
 }) {
   const { profile, loading, authLoaded, isSignedIn } = useUserContext();
   const router = useRouter();
+  const [tutorialRequested, setTutorialRequested] = useState(false);
+
+  useEffect(() => {
+    const onReplay = () => setTutorialRequested(true);
+    window.addEventListener(DASHBOARD_TUTORIAL_REPLAY_EVENT, onReplay);
+    return () => window.removeEventListener(DASHBOARD_TUTORIAL_REPLAY_EVENT, onReplay);
+  }, []);
 
   useEffect(() => {
     if (authLoaded && !isSignedIn) {
@@ -43,6 +50,9 @@ export default function DashboardLayout({
       router.push("/onboarding");
     }
   }, [authLoaded, isSignedIn, loading, profile, router]);
+
+  const shouldMountTutorial =
+    tutorialRequested || Boolean(profile && !profile.dashboardTutorialCompleted);
 
   if (!authLoaded || !isSignedIn) {
     return (
@@ -70,19 +80,17 @@ export default function DashboardLayout({
   return (
     <StealthProvider>
       <ShortcutProvider>
-        <TooltipProvider>
-          <SidebarProvider>
-            <AppSidebar />
-            <SidebarInset>
-              <DashboardTopbar />
-              <main className="flex-1 p-4 md:p-6">
-                {children}
-              </main>
-              <BalanceReconciliationPopup />
-              <DashboardTutorial />
-            </SidebarInset>
-          </SidebarProvider>
-        </TooltipProvider>
+        <SidebarProvider>
+          <AppSidebar />
+          <SidebarInset>
+            <DashboardTopbar />
+            <main className="flex-1 p-4 md:p-6">
+              {children}
+            </main>
+            {profile ? <BalanceReconciliationPopup /> : null}
+            {shouldMountTutorial ? <DashboardTutorial /> : null}
+          </SidebarInset>
+        </SidebarProvider>
       </ShortcutProvider>
     </StealthProvider>
   );

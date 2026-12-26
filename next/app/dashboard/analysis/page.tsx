@@ -63,6 +63,11 @@ const PAYMENT_METHOD_LABELS: Record<string, string> = {
   splitwise: "Splitwise",
 };
 
+const numberFormatter = new Intl.NumberFormat("en-IN");
+const formatMoney = (value: number) => numberFormatter.format(value);
+const formatSignedMoney = (value: number) =>
+  `${value >= 0 ? "+" : "-"}₹${formatMoney(Math.abs(value))}`;
+
 export default function AnalysisPage() {
   const { isStealthMode } = useStealthMode();
   const [transactions, setTransactions] = useState<Transaction[]>([]);
@@ -108,28 +113,21 @@ export default function AnalysisPage() {
     return () => controller.abort();
   }, []);
 
-  const monthOptions = useMemo(() => getExpenseMonthOptions(transactions), [transactions]);
+  const { monthOptions, categoryOptions, paymentMethodOptions } = useMemo(() => {
+    const categories = new Set<string>();
+    const methods = new Set<string>();
+    for (const transaction of transactions) {
+      if (!isAnalysisExpense(transaction)) continue;
+      categories.add(transaction.category || "General");
+      methods.add(transaction.paymentMethod);
+    }
+    return {
+      monthOptions: getExpenseMonthOptions(transactions),
+      categoryOptions: Array.from(categories).sort((left, right) => left.localeCompare(right)),
+      paymentMethodOptions: Array.from(methods),
+    };
+  }, [transactions]);
   const selectedMonth = monthOverride || monthOptions[0] || "";
-
-  const categoryOptions = useMemo(() => {
-    return Array.from(
-      new Set(
-        transactions
-          .filter(isAnalysisExpense)
-          .map((transaction) => transaction.category || "General")
-      )
-    ).sort((left, right) => left.localeCompare(right));
-  }, [transactions]);
-
-  const paymentMethodOptions = useMemo(() => {
-    return Array.from(
-      new Set(
-        transactions
-          .filter(isAnalysisExpense)
-          .map((transaction) => transaction.paymentMethod)
-      )
-    );
-  }, [transactions]);
 
   const analyzeExpenses = useMemo(() => createNetExpenseAnalyzer(transactions), [transactions]);
   const analysis = useMemo(
@@ -155,23 +153,34 @@ export default function AnalysisPage() {
       : analysis.netExpenseTotal / analysis.expenseCount;
   const visibleBalanceHistory = balanceHistory.slice(0, 5);
 
-  let cumulative = 0;
-  const slices = analysis.breakdown.map((item, index) => {
-    const startRatio =
-      analysis.netExpenseTotal === 0 ? 0 : cumulative / analysis.netExpenseTotal;
-    cumulative += item.amount;
-    const endRatio =
-      analysis.netExpenseTotal === 0 ? 0 : cumulative / analysis.netExpenseTotal;
-
-    return {
-      ...item,
-      color: CHART_COLORS[index % CHART_COLORS.length],
-      strokeDasharray: `${(endRatio - startRatio) * 100} ${
-        100 - (endRatio - startRatio) * 100
-      }`,
-      strokeDashoffset: `${25 - startRatio * 100}`,
-    };
-  });
+  const slices = useMemo(() => {
+    const total = analysis.netExpenseTotal;
+    return analysis.breakdown.reduce<{
+      cumulative: number;
+      items: Array<{
+        category: string;
+        amount: number;
+        color: string;
+        strokeDasharray: string;
+        strokeDashoffset: string;
+      }>;
+    }>(
+      (acc, item, index) => {
+        const startRatio = total === 0 ? 0 : acc.cumulative / total;
+        const nextCumulative = acc.cumulative + item.amount;
+        const endRatio = total === 0 ? 0 : nextCumulative / total;
+        acc.items.push({
+          ...item,
+          color: CHART_COLORS[index % CHART_COLORS.length],
+          strokeDasharray: `${(endRatio - startRatio) * 100} ${100 - (endRatio - startRatio) * 100}`,
+          strokeDashoffset: `${25 - startRatio * 100}`,
+        });
+        acc.cumulative = nextCumulative;
+        return acc;
+      },
+      { cumulative: 0, items: [] }
+    ).items;
+  }, [analysis.breakdown, analysis.netExpenseTotal]);
 
   const shiftMonth = (direction: -1 | 1) => {
     const currentIndex = monthOptions.indexOf(selectedMonth);
@@ -186,10 +195,6 @@ export default function AnalysisPage() {
 
     setSelectedMonth(monthOptions[nextIndex]);
   };
-
-  const formatMoney = (value: number) => value.toLocaleString("en-IN");
-  const formatSignedMoney = (value: number) =>
-    `${value >= 0 ? "+" : "-"}₹${formatMoney(Math.abs(value))}`;
 
   return (
     <div className="space-y-6">

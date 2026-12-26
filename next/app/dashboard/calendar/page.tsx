@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import {
   Tooltip,
+  TooltipProvider,
   TooltipTrigger,
   TooltipContent,
 } from "@/components/ui/tooltip";
@@ -39,6 +40,7 @@ import {
 } from "date-fns";
 
 const TODAY = new Date();
+const numberFormatter = new Intl.NumberFormat("en-IN");
 
 interface Transaction {
   _id: string;
@@ -141,6 +143,7 @@ export default function CalendarPage() {
   const MAX_VISIBLE_EVENTS = 3;
 
   return (
+    <TooltipProvider>
     <div className="space-y-6">
       {/* Header */}
       <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
@@ -259,6 +262,7 @@ export default function CalendarPage() {
         />
       )}
     </div>
+    </TooltipProvider>
   );
 }
 
@@ -515,7 +519,7 @@ function ListView({ eventsByDate, currentMonth, numberClassName }: ListViewProps
                   <p className={cn(`font-semibold flex items-center justify-end ${
                     event.type === 'income' ? 'text-emerald-500' : 'text-red-500'
                   }`, numberClassName)}>
-                     {event.type === "income" ? "+" : "-"}₹{event.amount.toLocaleString("en-IN")}
+                     {event.type === "income" ? "+" : "-"}₹{numberFormatter.format(event.amount)}
                   </p>
                   <span className="text-[10px] text-muted-foreground">
                     {format(new Date(event.date), "h:mm a")}
@@ -653,7 +657,7 @@ function TwoColumnView({
                     <div className={cn(`text-right font-medium text-sm ${
                       event.type === 'income' ? 'text-emerald-500' : 'text-red-500'
                     }`, numberClassName)}>
-                      {event.type === "income" ? "+" : "-"}₹{event.amount.toLocaleString("en-IN")}
+                      {event.type === "income" ? "+" : "-"}₹{numberFormatter.format(event.amount)}
                     </div>
                   </div>
                 ))}

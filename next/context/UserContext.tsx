@@ -170,8 +170,27 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
 
     let mounted = true;
     let loadingClient = false;
+    let idleTimer: number | null = null;
+    let idleHandle: number | null = null;
+    let pendingLoadListener: (() => void) | null = null;
+
+    const clearDeferredAuth = () => {
+      if (pendingLoadListener) {
+        window.removeEventListener("load", pendingLoadListener);
+        pendingLoadListener = null;
+      }
+      if (idleTimer !== null) {
+        window.clearTimeout(idleTimer);
+        idleTimer = null;
+      }
+      if (idleHandle !== null && "cancelIdleCallback" in window) {
+        window.cancelIdleCallback(idleHandle);
+        idleHandle = null;
+      }
+    };
 
     const ensureSupabaseAuth = () => {
+      clearDeferredAuth();
       if (loadingClient) {
         return;
       }
@@ -226,8 +245,50 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
         });
     };
 
-    const syncFromCookie = () => {
+    const scheduleSupabaseAuth = () => {
+      if (idleHandle !== null || idleTimer !== null || authSubscriptionRef.current) {
+        return;
+      }
+      const enqueue = () => {
+        if (!mounted || authSubscriptionRef.current) {
+          return;
+        }
+        if (typeof window.requestIdleCallback === "function") {
+          idleHandle = window.requestIdleCallback(() => {
+            idleHandle = null;
+            ensureSupabaseAuth();
+          }, { timeout: 2500 });
+        } else {
+          idleTimer = globalThis.setTimeout(() => {
+            idleTimer = null;
+            ensureSupabaseAuth();
+          }, 1500) as unknown as number;
+        }
+      };
+
+      // Wait until the page finishes loading before fetching the auth SDK chunk
+      // so it does not compete with critical JS/API requests during first paint.
+      if (document.readyState === "complete") {
+        idleTimer = globalThis.setTimeout(() => {
+          idleTimer = null;
+          enqueue();
+        }, 1000) as unknown as number;
+      } else {
+        const onLoad = () => {
+          pendingLoadListener = null;
+          idleTimer = globalThis.setTimeout(() => {
+            idleTimer = null;
+            enqueue();
+          }, 1000) as unknown as number;
+        };
+        pendingLoadListener = onLoad;
+        window.addEventListener("load", onLoad, { once: true });
+      }
+    };
+
+    const syncFromCookie = (immediate = false) => {
       if (!hasSupabaseSessionCookie()) {
+        clearDeferredAuth();
         setSession(null);
         setCookieSignedIn(false);
         setProfile(null);
@@ -236,18 +297,25 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
         return;
       }
       // Mark cookie-based auth immediately so profile and route data requests
-      // start in parallel with loading the Supabase client chunk.
+      // start without waiting for the Supabase client chunk.
       setCookieSignedIn(true);
       setAuthLoaded(true);
-      ensureSupabaseAuth();
+      if (immediate) {
+        ensureSupabaseAuth();
+      } else {
+        scheduleSupabaseAuth();
+      }
     };
 
-    syncFromCookie();
-    window.addEventListener(AUTH_CHANGE_EVENT, syncFromCookie);
+    const onAuthChanged = () => syncFromCookie(true);
+
+    syncFromCookie(false);
+    window.addEventListener(AUTH_CHANGE_EVENT, onAuthChanged);
 
     return () => {
       mounted = false;
-      window.removeEventListener(AUTH_CHANGE_EVENT, syncFromCookie);
+      clearDeferredAuth();
+      window.removeEventListener(AUTH_CHANGE_EVENT, onAuthChanged);
       authSubscriptionRef.current?.();
       authSubscriptionRef.current = null;
     };

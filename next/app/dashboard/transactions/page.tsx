@@ -28,7 +28,6 @@ import {
   AlertDialogFooter,
   AlertDialogHeader,
   AlertDialogTitle,
-  AlertDialogTrigger,
 } from "@/components/ui/alert-dialog";
 import { Switch } from "@/components/ui/switch";
 import {
@@ -60,8 +59,18 @@ import {
   type ExchangeAwareTransaction,
   getExpenseOffsetSummary,
   getOffsettableExpenses,
-  isExchangeTransaction,
 } from "@/lib/transaction-analysis";
+
+const transactionDateFormatter = new Intl.DateTimeFormat("en-IN", {
+  day: "numeric",
+  month: "short",
+  year: "numeric",
+});
+const expenseOptionDateFormatter = new Intl.DateTimeFormat("en-IN", {
+  day: "numeric",
+  month: "short",
+});
+const numberFormatter = new Intl.NumberFormat("en-IN");
 
 interface Transaction {
   _id: string;
@@ -185,6 +194,7 @@ export default function TransactionsPage() {
   
   // Delete confirmation state
   const [deleteId, setDeleteId] = useState<string | null>(null);
+  const [deleteDescription, setDeleteDescription] = useState("");
   const [deleting, setDeleting] = useState(false);
 
   // New transaction form
@@ -298,7 +308,6 @@ export default function TransactionsPage() {
       if (res.ok) {
         const data = await res.json();
         setWorkflows(data.workflows);
-        console.log("[Transactions] Fetched", data.workflows.length, "workflows");
       } else {
         const data = await res.json().catch(() => null);
         throw new Error(data?.error || `Failed to fetch workflows (${res.status})`);
@@ -450,12 +459,9 @@ export default function TransactionsPage() {
       category: transaction.category,
       reviewStatus: "active",
     });
-    return `${display.description} • ${display.category} • ${new Date(
-      transaction.date || 0
-    ).toLocaleDateString("en-IN", {
-      day: "numeric",
-      month: "short",
-    })} • ₹${remainingAmount.toFixed(2)} left`;
+    return `${display.description} • ${display.category} • ${expenseOptionDateFormatter.format(
+      new Date(transaction.date || 0)
+    )} • ₹${remainingAmount.toFixed(2)} left`;
   };
 
   const handleUpdateTransaction = async () => {
@@ -1020,11 +1026,7 @@ export default function TransactionsPage() {
                           </Badge>
                         )}
                         <span className="hidden text-xs text-muted-foreground sm:inline">
-                          {new Date(txn.date).toLocaleDateString("en-IN", {
-                            day: "numeric",
-                            month: "short",
-                            year: "numeric",
-                          })}
+                          {transactionDateFormatter.format(new Date(txn.date))}
                         </span>
                       </div>
                     </div>
@@ -1032,11 +1034,7 @@ export default function TransactionsPage() {
                   <div className="flex shrink-0 items-start gap-2 sm:items-center">
                     <div className="min-w-[4.5rem] text-right sm:min-w-0">
                         <p className="text-[11px] text-muted-foreground sm:hidden">
-                          {new Date(txn.date).toLocaleDateString("en-IN", {
-                            day: "numeric",
-                            month: "short",
-                            year: "numeric",
-                          })}
+                          {transactionDateFormatter.format(new Date(txn.date))}
                         </p>
                         <p
                           className={`flex items-center justify-end gap-0.5 font-semibold ${
@@ -1047,7 +1045,7 @@ export default function TransactionsPage() {
                         >
                           {txn.type === "income" ? "+" : "-"}
                           <IndianRupee className="size-3.5" />
-                          <span className={numberClassName}>{txn.amount.toLocaleString("en-IN")}</span>
+                          <span className={numberClassName}>{numberFormatter.format(txn.amount)}</span>
                         </p>
                         {(txn.splitAmount || 0) > 0 && (
                             <p className="flex items-center justify-end gap-1 text-[10px] text-orange-500">
@@ -1067,38 +1065,19 @@ export default function TransactionsPage() {
                       >
                         <Pencil className="size-3.5" />
                       </Button>
-                      {/* Delete Button with Confirmation */}
-                      <AlertDialog open={deleteId === txn._id} onOpenChange={(open) => !open && setDeleteId(null)}>
-                        <AlertDialogTrigger render={
-                          <Button
-                            variant="ghost"
-                            size="icon"
-                            aria-label="Delete transaction"
-                            className="size-8 text-muted-foreground hover:text-destructive"
-                            onClick={() => setDeleteId(txn._id)}
-                          >
-                            <Trash2 className="size-3.5" />
-                          </Button>
-                        } />
-                        <AlertDialogContent>
-                          <AlertDialogHeader>
-                            <AlertDialogTitle>Delete Transaction</AlertDialogTitle>
-                            <AlertDialogDescription>
-                              Are you sure you want to delete &quot;{display.description}&quot;? This action cannot be undone.
-                            </AlertDialogDescription>
-                          </AlertDialogHeader>
-                          <AlertDialogFooter>
-                            <AlertDialogCancel onClick={() => setDeleteId(null)}>Cancel</AlertDialogCancel>
-                            <AlertDialogAction 
-                              variant="destructive" 
-                              onClick={handleConfirmDelete}
-                              disabled={deleting}
-                            >
-                              {deleting ? "Deleting..." : "Delete"}
-                            </AlertDialogAction>
-                          </AlertDialogFooter>
-                        </AlertDialogContent>
-                      </AlertDialog>
+                      {/* Delete Button (shared AlertDialog below) */}
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        aria-label="Delete transaction"
+                        className="size-8 text-muted-foreground hover:text-destructive"
+                        onClick={() => {
+                          setDeleteId(txn._id);
+                          setDeleteDescription(display.description);
+                        }}
+                      >
+                        <Trash2 className="size-3.5" />
+                      </Button>
                     </div>
                   </div>
                 </div>
@@ -1118,6 +1097,28 @@ export default function TransactionsPage() {
           </div>
         )}
       </Card>
+
+      {/* Shared Delete Confirmation Dialog */}
+      <AlertDialog open={Boolean(deleteId)} onOpenChange={(open) => !open && setDeleteId(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Delete Transaction</AlertDialogTitle>
+            <AlertDialogDescription>
+              Are you sure you want to delete &quot;{deleteDescription}&quot;? This action cannot be undone.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel onClick={() => setDeleteId(null)}>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              variant="destructive"
+              onClick={handleConfirmDelete}
+              disabled={deleting}
+            >
+              {deleting ? "Deleting..." : "Delete"}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
       {/* Edit Transaction Dialog */}
       <Dialog open={editDialogOpen} onOpenChange={(open) => {

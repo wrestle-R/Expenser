@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useRef, useState } from "react";
+import dynamic from "next/dynamic";
 import { useUserContext } from "@/context/UserContext";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -8,13 +9,17 @@ import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Check, CreditCard, PiggyBank, ArrowRightLeft, CirclePlay, UserRound } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Separator } from "@/components/ui/separator";
-import { ProfileSetupPanel } from "@/components/profile-setup-panel";
 import { DASHBOARD_TUTORIAL_REPLAY_EVENT } from "@/lib/dashboard-tutorial";
 import { PROFILE_SETUP_HASH } from "@/lib/profile-navigation";
 import {
   toggleRequiredPaymentMethod,
   withDefaultPaymentMethod,
 } from "@/lib/payment-methods.js";
+
+const ProfileSetupPanel = dynamic(
+  () => import("@/components/profile-setup-panel").then((m) => m.ProfileSetupPanel),
+  { ssr: false }
+);
 
 const paymentOptions = [
   { id: "bank", label: "Bank (UPI)", icon: CreditCard, color: "text-blue-500", bg: "bg-blue-500/10" },
@@ -28,7 +33,16 @@ export default function ProfilePage() {
   const [selectedMethods, setSelectedMethods] = useState<string[]>([]);
   const [paymentMethodNotice, setPaymentMethodNotice] = useState("");
   const [saveStatus, setSaveStatus] = useState<"idle" | "saving" | "saved" | "error">("idle");
+  const [showDesktopSetup, setShowDesktopSetup] = useState(false);
   const hydratedProfileRef = useRef(false);
+
+  useEffect(() => {
+    const mql = window.matchMedia("(min-width: 640px)");
+    const update = () => setShowDesktopSetup(mql.matches);
+    update();
+    mql.addEventListener("change", update);
+    return () => mql.removeEventListener("change", update);
+  }, []);
 
   useEffect(() => {
     if (profile) {
@@ -108,7 +122,7 @@ export default function ProfilePage() {
   }
 
   return (
-    <div className="mx-auto max-w-4xl space-y-5 pb-10 animate-in fade-in duration-500">
+    <div className="mx-auto max-w-4xl space-y-5 pb-10">
       <div className="flex flex-col gap-2">
         <h1 className="text-3xl font-bold tracking-tight">Profile</h1>
         <p className="text-sm text-muted-foreground">Account and payment preferences.</p>
@@ -222,7 +236,7 @@ export default function ProfilePage() {
           ref={setupSectionRef}
           className="scroll-mt-24"
         >
-          <ProfileSetupPanel />
+          {showDesktopSetup ? <ProfileSetupPanel /> : null}
         </div>
       </div>
     </div>

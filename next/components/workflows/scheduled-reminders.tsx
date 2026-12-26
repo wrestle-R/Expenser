@@ -3,6 +3,8 @@ import {useCallback,useEffect,useRef,useState} from 'react';
 import {Button} from '@/components/ui/button';
 import {Card} from '@/components/ui/card';
 import {useStealthMode} from '@/context/StealthContext';
+import {clearDashboardDataPrefetch} from '@/lib/dashboard-data-prefetch';
+import {notifyAuthUnauthorized} from '@/lib/auth-session-cookie';
 type Event={workflowId:string;localDate:string;scheduledAt:string;timeZone:string;name:string;amount:number;type:string;status:'upcoming'|'recorded'|'skipped'};
 export function ScheduledReminders({onChange}:{onChange:()=>void}) {
  const [events,setEvents]=useState<Event[]>([]),[error,setError]=useState(''),[saving,setSaving]=useState<string|null>(null);
@@ -10,6 +12,7 @@ export function ScheduledReminders({onChange}:{onChange:()=>void}) {
  const last=useRef('[]'),callback=useRef(onChange);callback.current=onChange;
  const load=useCallback(async()=>{
   const response=await fetch('/api/workflows/events',{cache:'no-store'});
+  if(response.status===401){clearDashboardDataPrefetch();notifyAuthUnauthorized();}
   if(!response.ok)throw new Error('Could not refresh scheduled workflows. Please retry.');
   const data=await response.json();
   const signature=JSON.stringify(data.events);
@@ -25,7 +28,9 @@ export function ScheduledReminders({onChange}:{onChange:()=>void}) {
   setSaving(event.workflowId);setError('');
   try{
    const res=await fetch('/api/workflows/events',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({workflowId:event.workflowId,localDate:event.localDate,action:'skip'})});
+   if(res.status===401){clearDashboardDataPrefetch();notifyAuthUnauthorized();}
    if(!res.ok)throw new Error('Could not skip this event. Please retry.');
+   clearDashboardDataPrefetch();
    callback.current();
    await load().catch(()=>{});
   }catch(e){setError(e instanceof Error?e.message:'Could not update event');}finally{setSaving(null);}

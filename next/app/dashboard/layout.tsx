@@ -2,10 +2,11 @@
 
 import React, { useEffect, useState } from "react";
 import dynamic from "next/dynamic";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { StealthProvider } from "@/context/StealthContext";
 import { ShortcutProvider } from "@/context/ShortcutContext";
 import { useUserContext } from "@/context/UserContext";
+import { clearOtherRoutePrefetches } from "@/lib/dashboard-data-prefetch";
 import { DASHBOARD_TUTORIAL_REPLAY_EVENT } from "@/lib/dashboard-tutorial";
 import {
   SidebarProvider,
@@ -29,9 +30,14 @@ export default function DashboardLayout({
 }: {
   children: React.ReactNode;
 }) {
-  const { profile, loading, authLoaded, isSignedIn } = useUserContext();
+  const { profile, loading, authLoaded, isSignedIn, sessionEpoch } = useUserContext();
+  const pathname = usePathname();
   const router = useRouter();
   const [tutorialRequested, setTutorialRequested] = useState(false);
+
+  useEffect(() => {
+    clearOtherRoutePrefetches(pathname);
+  }, [pathname]);
 
   useEffect(() => {
     const onReplay = () => setTutorialRequested(true);
@@ -85,10 +91,10 @@ export default function DashboardLayout({
           <SidebarInset>
             <DashboardTopbar />
             <main className="flex-1 p-4 md:p-6">
-              {children}
+              <React.Fragment key={sessionEpoch}>{children}</React.Fragment>
             </main>
-            {profile ? <BalanceReconciliationPopup /> : null}
-            {shouldMountTutorial ? <DashboardTutorial /> : null}
+            {profile ? <BalanceReconciliationPopup key={`reconcile-${sessionEpoch}`} /> : null}
+            {shouldMountTutorial ? <DashboardTutorial key={`tutorial-${sessionEpoch}`} /> : null}
           </SidebarInset>
         </SidebarProvider>
       </ShortcutProvider>

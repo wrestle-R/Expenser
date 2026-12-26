@@ -4,6 +4,8 @@ import React, { useCallback, useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { useUserContext } from "@/context/UserContext";
+import { clearDashboardDataPrefetch } from "@/lib/dashboard-data-prefetch";
+import { notifyAuthUnauthorized } from "@/lib/auth-session-cookie";
 
 type BalanceAlert = {
   _id: string;
@@ -22,6 +24,11 @@ export function BalanceReconciliationPopup() {
       return;
     }
     const res = await fetch("/api/bank-imports/reconcile");
+    if (res.status === 401) {
+      clearDashboardDataPrefetch();
+      notifyAuthUnauthorized();
+      return;
+    }
     if (!res.ok) {
       return;
     }
@@ -47,9 +54,13 @@ export function BalanceReconciliationPopup() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ id: alert._id, action }),
       });
-      if (res.status === 409) {
+      if (res.status === 401) {
+        clearDashboardDataPrefetch();
+        notifyAuthUnauthorized();
+      } else if (res.status === 409) {
         await loadAlert();
       } else if (res.ok) {
+        clearDashboardDataPrefetch();
         setAlert(null);
         await refreshProfile();
         await loadAlert();

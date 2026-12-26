@@ -2,9 +2,11 @@
 
 import { fetchTransactionHistory } from "@/lib/fetch-transactions.js";
 import {
+  clearDashboardDataPrefetch,
   consumePrefetchedAnalysisReconcile,
   consumePrefetchedAnalysisTransactions,
 } from "@/lib/dashboard-data-prefetch";
+import { notifyAuthUnauthorized } from "@/lib/auth-session-cookie";
 
 import React, { useDeferredValue, useEffect, useMemo, useState } from "react";
 import {
@@ -109,6 +111,10 @@ export default function AnalysisPage() {
       consumePrefetchedAnalysisReconcile() ??
       fetch("/api/bank-imports/reconcile?includeHistory=true", { signal }).then(
         async (response) => {
+          if (response.status === 401) {
+            clearDashboardDataPrefetch();
+            notifyAuthUnauthorized();
+          }
           if (!response.ok) throw new Error("Could not load bank balance changes");
           return response.json();
         }

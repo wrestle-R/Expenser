@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   clearDashboardDataPrefetch,
+  clearOtherRoutePrefetches,
   consumePrefetchedAnalysisReconcile,
   consumePrefetchedAnalysisTransactions,
   consumePrefetchedRecentTransactions,
@@ -84,4 +85,41 @@ test("clearDashboardDataPrefetch drops all pending entries", () => {
   prewarmDashboardRouteData("/dashboard/transactions", fetcher, ORIGIN, () => 1000);
   clearDashboardDataPrefetch();
   assert.equal(consumePrefetchedTransactionPage(() => 1000), null);
+});
+
+test("clearDashboardDataPrefetch rejects already-consumed in-flight prewarm and prewarming another route clears interrupted route", async () => {
+  clearDashboardDataPrefetch();
+  let release;
+  const pendingFetcher = () =>
+    new Promise((resolve) => {
+      release = () =>
+        resolve({
+          ok: true,
+          status: 200,
+          json: async () => ({ transactions: [{ _id: "stale-tx" }], nextCursor: null, linkedExpenses: [] }),
+        });
+    });
+
+  prewarmDashboardRouteData("/dashboard/transactions", pendingFetcher, ORIGIN, () => 1000);
+  const consumed = consumePrefetchedTransactionPage(() => 1000);
+  assert.ok(consumed);
+  clearDashboardDataPrefetch();
+  release();
+  await assert.rejects(consumed, { name: "AbortError" });
+
+  // Interrupted navigation: prewarm tx, then prewarm analysis -> tx entry dropped
+  const okFetcher = async (url) => ({
+    ok: true,
+    status: 200,
+    json: async () =>
+      url.includes("reconcile")
+        ? { history: [], stats: null }
+        : { transactions: [], nextCursor: null, linkedExpenses: [] },
+  });
+  prewarmDashboardRouteData("/dashboard/transactions", okFetcher, ORIGIN, () => 2000);
+  prewarmDashboardRouteData("/dashboard/analysis", okFetcher, ORIGIN, () => 2010);
+  assert.equal(consumePrefetchedTransactionPage(() => 2010), null);
+  clearOtherRoutePrefetches("/dashboard");
+  assert.equal(consumePrefetchedAnalysisTransactions(() => 2010), null);
+  assert.equal(consumePrefetchedAnalysisReconcile(() => 2010), null);
 });

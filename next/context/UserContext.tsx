@@ -8,17 +8,14 @@ import {
   clearDashboardDataPrefetch,
   prewarmDashboardRouteData,
 } from "@/lib/dashboard-data-prefetch";
+import {
+  AUTH_UNAUTHORIZED_EVENT,
+  clearSupabaseSessionCookies,
+  getSupabaseSessionCookieState,
+  notifyAuthUnauthorized,
+} from "@/lib/auth-session-cookie";
 
 export const AUTH_CHANGE_EVENT = "expenser-auth-changed";
-
-const SUPABASE_AUTH_COOKIE_PATTERN = /(?:^|;\s*)sb-[^=;]*-auth-token(?:\.\d+)?=/;
-
-function hasSupabaseSessionCookie() {
-  if (typeof document === "undefined") {
-    return false;
-  }
-  return SUPABASE_AUTH_COOKIE_PATTERN.test(document.cookie);
-}
 
 export interface UserProfile {
   userId: string;
@@ -57,6 +54,7 @@ interface UserContextType {
   authLoaded: boolean;
   isSignedIn: boolean;
   session: Session | null;
+  sessionEpoch: number;
   error: string | null;
   refreshProfile: () => Promise<void>;
   updateProfile: (data: Partial<UserProfile>) => Promise<void>;
@@ -71,11 +69,22 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [sessionEpoch, setSessionEpoch] = useState(0);
+
+  const mountedRef = useRef(true);
   const authSubscriptionRef = useRef<(() => void) | null>(null);
   const sessionUserIdRef = useRef<string | undefined>(undefined);
-  const inFlightProfileRef = useRef<Promise<void> | null>(null);
+  const activeUserIdRef = useRef<string | null>(null);
+  const lastCookieSigRef = useRef<string | null>(null);
+  const cookieSignedInRef = useRef(false);
+  const authEpochRef = useRef(0);
+  const profileAbortRef = useRef<AbortController | null>(null);
+  const inFlightProfileRef = useRef<{ epoch: number; controller: AbortController; promise: Promise<void> } | null>(null);
   const initialPrewarmedRef = useRef(false);
   const lastAuthSessionRef = useRef(false);
+  const ensureSupabaseAuthRef = useRef<(() => void) | null>(null);
+  const clearDeferredAuthRef = useRef<(() => void) | null>(null);
+
   sessionUserIdRef.current = session?.user.id;
   const isSignedIn = Boolean(session?.user) || cookieSignedIn;
 
@@ -90,57 +99,121 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
+  const invalidateSessionState = useCallback(() => {
+    authEpochRef.current += 1;
+    profileAbortRef.current?.abort();
+    profileAbortRef.current = null;
+    inFlightProfileRef.current = null;
+    initialPrewarmedRef.current = false;
+    activeUserIdRef.current = null;
+    lastCookieSigRef.current = null;
+    cookieSignedInRef.current = false;
+    clearDeferredAuthRef.current?.();
+    clearDashboardDataPrefetch();
+    clearSupabaseSessionCookies();
+    localStorage.removeItem("expenser-user-profile");
+    if (!mountedRef.current) return;
+    setSession(null);
+    setCookieSignedIn(false);
+    setProfile(null);
+    setError(null);
+    setAuthLoaded(true);
+    setLoading(false);
+    setSessionEpoch((prev) => prev + 1);
+  }, []);
+
   const fetchProfileNow = useCallback(async () => {
-    if (inFlightProfileRef.current) {
-      return inFlightProfileRef.current;
+    const requestEpoch = authEpochRef.current;
+    if (inFlightProfileRef.current && inFlightProfileRef.current.epoch === requestEpoch) {
+      return inFlightProfileRef.current.promise;
     }
+
+    profileAbortRef.current?.abort();
+    const controller = new AbortController();
+    profileAbortRef.current = controller;
+    const requestCookieUserId = getSupabaseSessionCookieState().userId;
 
     const request = (async () => {
       try {
         setLoading(true);
         setError(null);
 
-        const res = await fetch("/api/user/profile");
+        const res = await fetch("/api/user/profile", { signal: controller.signal });
+        if (!mountedRef.current || controller.signal.aborted || authEpochRef.current !== requestEpoch) {
+          return;
+        }
+
+        const latestCookie = getSupabaseSessionCookieState();
+        if (!latestCookie.present && !sessionUserIdRef.current) {
+          invalidateSessionState();
+          return;
+        }
+        if (requestCookieUserId && latestCookie.userId && latestCookie.userId !== requestCookieUserId) {
+          return;
+        }
+
         if (res.ok) {
           const data = await res.json();
+          if (!mountedRef.current || controller.signal.aborted || authEpochRef.current !== requestEpoch) {
+            return;
+          }
+          const postCookie = getSupabaseSessionCookieState();
+          if (!postCookie.present && !sessionUserIdRef.current) {
+            invalidateSessionState();
+            return;
+          }
+          const expectedUserId = sessionUserIdRef.current ?? activeUserIdRef.current;
+          if (expectedUserId && data.profile?.userId && data.profile.userId !== expectedUserId) {
+            return;
+          }
           const normalizedProfile = {
             ...data.profile,
             paymentMethods: withDefaultPaymentMethod(data.profile?.paymentMethods),
           };
+          if (normalizedProfile.userId) {
+            activeUserIdRef.current = normalizedProfile.userId;
+          }
           setProfile(normalizedProfile);
           localStorage.setItem("expenser-user-profile", JSON.stringify(normalizedProfile));
         } else if (res.status === 401) {
-          setSession(null);
-          setCookieSignedIn(false);
-          setProfile(null);
-          clearDashboardDataPrefetch();
-          localStorage.removeItem("expenser-user-profile");
+          invalidateSessionState();
         } else if (res.status === 404) {
           setProfile(null);
         } else {
           throw new Error(await readErrorMessage(res));
         }
       } catch (err) {
+        if (controller.signal.aborted || !mountedRef.current || authEpochRef.current !== requestEpoch) {
+          return;
+        }
         console.error("[UserContext] Error fetching profile:", err);
+        const expectedUserId = sessionUserIdRef.current ?? activeUserIdRef.current;
         const cached = localStorage.getItem("expenser-user-profile");
-        if (cached) {
+        if (cached && expectedUserId) {
           try {
             const cachedProfile = JSON.parse(cached);
-            if (!sessionUserIdRef.current || cachedProfile.userId === sessionUserIdRef.current) {
+            if (cachedProfile.userId === expectedUserId) {
               setProfile({ ...cachedProfile, paymentMethods: withDefaultPaymentMethod(cachedProfile.paymentMethods) });
             }
           } catch { /* An unreadable saved profile cannot help this request. */ }
         }
         setError("Could not load your profile. Try again in a moment.");
       } finally {
-        setLoading(false);
-        inFlightProfileRef.current = null;
+        if (profileAbortRef.current === controller) {
+          profileAbortRef.current = null;
+        }
+        if (inFlightProfileRef.current?.controller === controller) {
+          inFlightProfileRef.current = null;
+        }
+        if (mountedRef.current && authEpochRef.current === requestEpoch) {
+          setLoading(false);
+        }
       }
     })();
 
-    inFlightProfileRef.current = request;
+    inFlightProfileRef.current = { epoch: requestEpoch, controller, promise: request };
     return request;
-  }, [readErrorMessage]);
+  }, [invalidateSessionState, readErrorMessage]);
 
   const fetchProfile = useCallback(async () => {
     if (!authLoaded) {
@@ -157,6 +230,7 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
   }, [authLoaded, isSignedIn, fetchProfileNow]);
 
   const updateProfile = useCallback(async (data: Partial<UserProfile>) => {
+    const requestEpoch = authEpochRef.current;
     try {
       const res = await fetch("/api/user/profile", {
         method: "PUT",
@@ -164,8 +238,18 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
         body: JSON.stringify(data),
       });
 
+      if (res.status === 401) {
+        clearDashboardDataPrefetch();
+        notifyAuthUnauthorized();
+        invalidateSessionState();
+        throw new Error("Unauthorized");
+      }
+
       if (res.ok) {
         const result = await res.json();
+        if (!mountedRef.current || authEpochRef.current !== requestEpoch) {
+          return;
+        }
         const normalizedProfile = {
           ...result.profile,
           paymentMethods: withDefaultPaymentMethod(result.profile?.paymentMethods),
@@ -177,19 +261,21 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
       }
     } catch (err) {
       console.error("[UserContext] Error updating profile:", err);
-      setError("Failed to update profile");
+      if (mountedRef.current && authEpochRef.current === requestEpoch) {
+        setError("Failed to update profile");
+      }
       throw err;
     }
-  }, [readErrorMessage]);
+  }, [invalidateSessionState, readErrorMessage]);
 
   useEffect(() => {
+    mountedRef.current = true;
     if (!getSupabaseUrl() || !getSupabaseAnonKey()) {
       setAuthLoaded(true);
       setLoading(false);
       return;
     }
 
-    let mounted = true;
     let loadingClient = false;
     let idleTimer: number | null = null;
     let idleHandle: number | null = null;
@@ -209,6 +295,46 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
         idleHandle = null;
       }
     };
+    clearDeferredAuthRef.current = clearDeferredAuth;
+
+    const applySessionFromAuthClient = (nextSession: Session | null) => {
+      if (!mountedRef.current) return;
+      if (!nextSession) {
+        invalidateSessionState();
+        return;
+      }
+      const nextUserId = nextSession.user.id;
+      const prevUserId = activeUserIdRef.current;
+      const cookieState = getSupabaseSessionCookieState();
+      const switchedAccount =
+        !cookieSignedInRef.current ||
+        Boolean(prevUserId && prevUserId !== nextUserId);
+
+      activeUserIdRef.current = nextUserId;
+      lastCookieSigRef.current = cookieState.signature;
+      cookieSignedInRef.current = true;
+
+      if (switchedAccount) {
+        authEpochRef.current += 1;
+        profileAbortRef.current?.abort();
+        profileAbortRef.current = null;
+        inFlightProfileRef.current = null;
+        initialPrewarmedRef.current = true;
+        clearDashboardDataPrefetch();
+        localStorage.removeItem("expenser-user-profile");
+        setSession(nextSession);
+        setCookieSignedIn(true);
+        setProfile(null);
+        setError(null);
+        setAuthLoaded(true);
+        setSessionEpoch((prev) => prev + 1);
+        void fetchProfileNow();
+      } else {
+        setSession(nextSession);
+        setCookieSignedIn(true);
+        setAuthLoaded(true);
+      }
+    };
 
     const ensureSupabaseAuth = () => {
       clearDeferredAuth();
@@ -218,48 +344,26 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
       loadingClient = true;
       void import("@/lib/supabase/client")
         .then(({ createClient }) => {
-          if (!mounted) {
+          if (!mountedRef.current) {
             return;
           }
           const supabase = createClient();
           void supabase.auth.getSession().then(({ data }) => {
-            if (!mounted) {
-              return;
-            }
-            setSession(data.session);
-            setCookieSignedIn(Boolean(data.session));
-            setAuthLoaded(true);
-            if (!data.session) {
-              setProfile(null);
-              setLoading(false);
-              clearDashboardDataPrefetch();
-              localStorage.removeItem("expenser-user-profile");
-            }
+            applySessionFromAuthClient(data.session);
           });
 
           if (!authSubscriptionRef.current) {
             const {
               data: { subscription },
             } = supabase.auth.onAuthStateChange((_event, nextSession) => {
-              if (!mounted) {
-                return;
-              }
-              setSession(nextSession);
-              setCookieSignedIn(Boolean(nextSession));
-              setAuthLoaded(true);
-              if (!nextSession) {
-                setProfile(null);
-                setLoading(false);
-                clearDashboardDataPrefetch();
-                localStorage.removeItem("expenser-user-profile");
-              }
+              applySessionFromAuthClient(nextSession);
             });
             authSubscriptionRef.current = () => subscription.unsubscribe();
           }
         })
         .catch((err) => {
           console.error("[UserContext] Error loading auth client:", err);
-          if (mounted) {
+          if (mountedRef.current) {
             setAuthLoaded(true);
           }
         })
@@ -267,13 +371,14 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
           loadingClient = false;
         });
     };
+    ensureSupabaseAuthRef.current = ensureSupabaseAuth;
 
     const scheduleSupabaseAuth = () => {
       if (idleHandle !== null || idleTimer !== null || authSubscriptionRef.current) {
         return;
       }
       const enqueue = () => {
-        if (!mounted || authSubscriptionRef.current) {
+        if (!mountedRef.current || authSubscriptionRef.current) {
           return;
         }
         if (typeof window.requestIdleCallback === "function") {
@@ -308,19 +413,47 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
     };
 
     const syncFromCookie = (immediate = false) => {
-      if (!hasSupabaseSessionCookie()) {
-        clearDeferredAuth();
-        clearDashboardDataPrefetch();
-        setSession(null);
-        setCookieSignedIn(false);
-        setProfile(null);
-        setAuthLoaded(true);
-        setLoading(false);
+      const cookieState = getSupabaseSessionCookieState();
+      if (!cookieState.present) {
+        if (cookieSignedInRef.current || activeUserIdRef.current !== null || sessionUserIdRef.current) {
+          invalidateSessionState();
+        } else {
+          clearDeferredAuth();
+          clearDashboardDataPrefetch();
+          setSession(null);
+          setCookieSignedIn(false);
+          setProfile(null);
+          setAuthLoaded(true);
+          setLoading(false);
+        }
         return;
       }
+
+      const prevUserId = activeUserIdRef.current;
+      const userChanged = Boolean(prevUserId && cookieState.userId && prevUserId !== cookieState.userId);
+      const signedInTransition = !cookieSignedInRef.current && initialPrewarmedRef.current === false && prevUserId === null;
+
+      if (userChanged) {
+        authEpochRef.current += 1;
+        profileAbortRef.current?.abort();
+        profileAbortRef.current = null;
+        inFlightProfileRef.current = null;
+        initialPrewarmedRef.current = false;
+        clearDashboardDataPrefetch();
+        localStorage.removeItem("expenser-user-profile");
+        setSession(null);
+        setProfile(null);
+        setError(null);
+        setSessionEpoch((prev) => prev + 1);
+      }
+
+      activeUserIdRef.current = cookieState.userId ?? (userChanged ? null : prevUserId);
+      lastCookieSigRef.current = cookieState.signature;
+      cookieSignedInRef.current = true;
       setCookieSignedIn(true);
       setAuthLoaded(true);
-      if (!initialPrewarmedRef.current) {
+
+      if (!initialPrewarmedRef.current || userChanged || signedInTransition) {
         initialPrewarmedRef.current = true;
         // Start profile and active dashboard route data immediately without
         // waiting for a second React commit cycle to mount the page.
@@ -334,23 +467,95 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
       }
     };
 
+    const reconcileCookieSession = () => {
+      const cookieState = getSupabaseSessionCookieState();
+      if (!cookieState.present) {
+        if (cookieSignedInRef.current || activeUserIdRef.current !== null || sessionUserIdRef.current) {
+          invalidateSessionState();
+        }
+        return;
+      }
+
+      const userChanged = Boolean(
+        cookieState.userId &&
+        activeUserIdRef.current &&
+        cookieState.userId !== activeUserIdRef.current
+      );
+      const opaqueSignatureChanged =
+        !cookieState.userId && cookieState.signature !== lastCookieSigRef.current;
+
+      if (!cookieSignedInRef.current || userChanged || opaqueSignatureChanged) {
+        authEpochRef.current += 1;
+        profileAbortRef.current?.abort();
+        profileAbortRef.current = null;
+        inFlightProfileRef.current = null;
+        initialPrewarmedRef.current = false;
+        clearDashboardDataPrefetch();
+        localStorage.removeItem("expenser-user-profile");
+        setSession(null);
+        setProfile(null);
+        setError(null);
+        setSessionEpoch((prev) => prev + 1);
+        syncFromCookie(true);
+      } else {
+        lastCookieSigRef.current = cookieState.signature;
+      }
+    };
+
     const onAuthChanged = () => {
+      authEpochRef.current += 1;
+      profileAbortRef.current?.abort();
+      profileAbortRef.current = null;
+      inFlightProfileRef.current = null;
       initialPrewarmedRef.current = false;
       clearDashboardDataPrefetch();
+      const cookieState = getSupabaseSessionCookieState();
+      if (cookieState.present) {
+        setSessionEpoch((prev) => prev + 1);
+      }
       syncFromCookie(true);
+    };
+
+    const onAuthUnauthorized = () => {
+      invalidateSessionState();
+    };
+
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "visible") {
+        reconcileCookieSession();
+      }
+    };
+
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === null || event.key === "expenser-user-profile") {
+        reconcileCookieSession();
+      }
     };
 
     syncFromCookie(false);
     window.addEventListener(AUTH_CHANGE_EVENT, onAuthChanged);
+    window.addEventListener(AUTH_UNAUTHORIZED_EVENT, onAuthUnauthorized);
+    window.addEventListener("focus", reconcileCookieSession);
+    window.addEventListener("storage", onStorage);
+    document.addEventListener("visibilitychange", onVisibilityChange);
 
     return () => {
-      mounted = false;
+      mountedRef.current = false;
+      authEpochRef.current += 1;
+      profileAbortRef.current?.abort();
+      profileAbortRef.current = null;
       clearDeferredAuth();
+      clearDeferredAuthRef.current = null;
+      ensureSupabaseAuthRef.current = null;
       window.removeEventListener(AUTH_CHANGE_EVENT, onAuthChanged);
+      window.removeEventListener(AUTH_UNAUTHORIZED_EVENT, onAuthUnauthorized);
+      window.removeEventListener("focus", reconcileCookieSession);
+      window.removeEventListener("storage", onStorage);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
       authSubscriptionRef.current?.();
       authSubscriptionRef.current = null;
     };
-  }, [fetchProfileNow]);
+  }, [fetchProfileNow, invalidateSessionState]);
 
   useEffect(() => {
     const wasSignedIn = lastAuthSessionRef.current;
@@ -374,11 +579,12 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
       authLoaded,
       isSignedIn,
       session,
+      sessionEpoch,
       error,
       refreshProfile: fetchProfile,
       updateProfile,
     }),
-    [profile, loading, authLoaded, isSignedIn, session, error, fetchProfile, updateProfile]
+    [profile, loading, authLoaded, isSignedIn, session, sessionEpoch, error, fetchProfile, updateProfile]
   );
 
   return (
@@ -397,6 +603,7 @@ export function useUserContext() {
       authLoaded: false,
       isSignedIn: false,
       session: null,
+      sessionEpoch: 0,
       error: null,
       refreshProfile: async () => {},
       updateProfile: async () => {},

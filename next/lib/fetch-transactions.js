@@ -1,3 +1,5 @@
+import { notifyAuthUnauthorized } from './auth-session-cookie.js';
+
 export async function fetchTransactionPage({ limit = 250, cursor, range, signal, includeExchange } = {}, fetcher = fetch) {
   const params = new URLSearchParams({ limit: String(limit) });
   if (cursor) params.set('cursor', cursor);
@@ -10,9 +12,16 @@ export async function fetchTransactionPage({ limit = 250, cursor, range, signal,
   const response = await fetcher(`/api/transactions?${params}`, {
     signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
   });
-  const data = await response.json();
-  if (!response.ok) throw new Error(data?.error || 'Could not load transactions');
-  if (!Array.isArray(data.transactions)) throw new Error('Invalid transaction history response');
+  if (response.status === 401) {
+    notifyAuthUnauthorized();
+  }
+  const data = await response.json().catch(() => null);
+  if (!response.ok) {
+    const err = new Error(data?.error || 'Could not load transactions');
+    err.status = response.status;
+    throw err;
+  }
+  if (!Array.isArray(data?.transactions)) throw new Error('Invalid transaction history response');
   return { transactions: data.transactions, nextCursor: data.nextCursor ?? null, linkedExpenses: data.linkedExpenses ?? [] };
 }
 

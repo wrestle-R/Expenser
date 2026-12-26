@@ -1,4 +1,5 @@
 export function clearDashboardDataPrefetch(): void;
+export function clearOtherRoutePrefetches(activePathname: string): void;
 export function consumePrefetched<T>(key: string, now?: () => number): Promise<T> | null;
 export function prewarmDashboardRouteData(
   rawHref: string,

@@ -38,6 +38,8 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { IGNORED_CATEGORY } from "@/lib/transaction-category.js";
+import { clearDashboardDataPrefetch } from "@/lib/dashboard-data-prefetch";
+import { notifyAuthUnauthorized } from "@/lib/auth-session-cookie";
 
 const methodConfig = {
   bank: {
@@ -135,6 +137,10 @@ export default function WorkflowsPage() {
   const fetchWorkflows = useCallback(async () => {
     try {
       const res = await fetch("/api/workflows");
+      if (res.status === 401) {
+        clearDashboardDataPrefetch();
+        notifyAuthUnauthorized();
+      }
       if (res.ok) {
         const data = await res.json();
         setWorkflows(data.workflows);
@@ -210,8 +216,13 @@ export default function WorkflowsPage() {
         body: JSON.stringify({...workflowData, schedule}),
       });
 
+      if (res.status === 401) {
+        clearDashboardDataPrefetch();
+        notifyAuthUnauthorized();
+      }
       if (!res.ok) throw new Error((await res.json()).error || "Could not save workflow");
       if (res.ok) {
+        clearDashboardDataPrefetch();
         resetForm();
         setDialogOpen(false);
         await fetchWorkflows();
@@ -230,7 +241,12 @@ export default function WorkflowsPage() {
         method: "DELETE",
       });
 
+      if (res.status === 401) {
+        clearDashboardDataPrefetch();
+        notifyAuthUnauthorized();
+      }
       if (res.ok) {
+        clearDashboardDataPrefetch();
         await fetchWorkflows();
       }
     } catch (err) {

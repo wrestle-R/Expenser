@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { fetchRecentTransactions, fetchTransactionHistory } from './fetch-transactions.js';
+import { fetchRecentTransactions, fetchTransactionHistory, fetchTransactionPage } from './fetch-transactions.js';
 test('web history assembles complete pages and rejects a failed partial download', async () => {
   let count = 0;
   const result = await fetchTransactionHistory(async () => ({ ok: true, json: async () => ++count === 1 ? { transactions: [{ _id: 'one' }], nextCursor: 'next' } : { transactions: [{ _id: 'two' }], nextCursor: null } }));
@@ -17,4 +17,15 @@ test('the recent list requests only its page even when more history is available
   });
   assert.deepEqual(paths, ['/api/transactions?limit=5']);
   assert.deepEqual(rows, [{ _id: 'recent' }]);
+});
+
+test('fetchTransactionPage attaches HTTP status on 401 errors', async () => {
+  await assert.rejects(
+    fetchTransactionPage({ limit: 5 }, async () => ({
+      ok: false,
+      status: 401,
+      json: async () => ({ error: 'Unauthorized' }),
+    })),
+    (err) => err instanceof Error && err.message === 'Unauthorized' && err.status === 401
+  );
 });

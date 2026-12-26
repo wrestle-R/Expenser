@@ -22,6 +22,7 @@ import { Separator } from "@/components/ui/separator";
 import { AUTH_CHANGE_EVENT, useUserContext } from "@/context/UserContext";
 import { cn } from "@/lib/utils";
 import { AuthNavLink } from "@/components/auth-nav-link";
+import { clearDashboardDataPrefetch } from "@/lib/dashboard-data-prefetch";
 
 const navItems = [
   {
@@ -70,11 +71,15 @@ export function AppSidebar() {
   }, [isMobile, pathname, setOpenMobile]);
 
   const handleSignOut = async () => {
+    clearDashboardDataPrefetch();
     localStorage.removeItem("expenser-user-profile");
-    const { createClient } = await import("@/lib/supabase/client");
-    await createClient().auth.signOut();
-    window.dispatchEvent(new Event(AUTH_CHANGE_EVENT));
-    router.push("/");
+    try {
+      const { createClient } = await import("@/lib/supabase/client");
+      await createClient().auth.signOut();
+    } finally {
+      window.dispatchEvent(new Event(AUTH_CHANGE_EVENT));
+      router.push("/");
+    }
   };
 
   const isProfileActive = pathname === "/dashboard/profile";

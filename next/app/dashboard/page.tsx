@@ -1,10 +1,10 @@
 "use client";
 
-import { fetchRecentTransactions } from "@/lib/fetch-transactions.js";
+import { fetchTransactionPage } from "@/lib/fetch-transactions.js";
 import { consumePrefetchedRecentTransactions } from "@/lib/dashboard-data-prefetch";
 
 import { ScheduledReminders } from "@/components/workflows/scheduled-reminders";
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { useUserContext } from "@/context/UserContext";
 import { useStealthMode } from "@/context/StealthContext";
 import { Card } from "@/components/ui/card";
@@ -65,18 +65,37 @@ export default function DashboardPage() {
   const { isStealthMode } = useStealthMode();
   const [transactions, setTransactions] = useState<Transaction[]>([]);
   const [loadingTxns, setLoadingTxns] = useState(true);
+  const fetchAbortRef = useRef<AbortController | null>(null);
 
   const fetchTransactions = useCallback(async (usePrefetch = false) => {
+    fetchAbortRef.current?.abort();
+    const controller = new AbortController();
+    fetchAbortRef.current = controller;
     try {
       const promise = usePrefetch
-        ? (consumePrefetchedRecentTransactions<Transaction>() ?? fetchRecentTransactions<Transaction>(5))
-        : fetchRecentTransactions<Transaction>(5);
-      setTransactions(await promise);
+        ? (consumePrefetchedRecentTransactions<Transaction>() ??
+            fetchTransactionPage<Transaction>({ limit: 5, signal: controller.signal }).then((p) => p.transactions))
+        : fetchTransactionPage<Transaction>({ limit: 5, signal: controller.signal }).then((p) => p.transactions);
+      const rows = await promise;
+      if (!controller.signal.aborted) {
+        setTransactions(rows);
+      }
     }
-    catch (error) { console.error("[Dashboard] Error fetching transactions:", error); }
-    finally { setLoadingTxns(false); }
+    catch (error) {
+      if (!controller.signal.aborted) {
+        console.error("[Dashboard] Error fetching transactions:", error);
+      }
+    }
+    finally {
+      if (fetchAbortRef.current === controller && !controller.signal.aborted) {
+        setLoadingTxns(false);
+      }
+    }
   }, []);
-  useEffect(() => { void fetchTransactions(true); }, [fetchTransactions]);
+  useEffect(() => {
+    void fetchTransactions(true);
+    return () => fetchAbortRef.current?.abort();
+  }, [fetchTransactions]);
   const refreshScheduled = useCallback(() => { void fetchTransactions(false); void refreshProfile(); }, [fetchTransactions,refreshProfile]);
 
 

@@ -5,6 +5,7 @@ import {
   clearDashboardDataPrefetch,
   consumePrefetchedTransactionPage,
 } from "@/lib/dashboard-data-prefetch";
+import { notifyAuthUnauthorized } from "@/lib/auth-session-cookie";
 
 import React, { useEffect, useState, useCallback, useMemo, useRef } from "react";
 import dynamic from "next/dynamic";
@@ -298,6 +299,10 @@ export default function TransactionsPage() {
     workflowsLoadedRef.current = true;
     try {
       const res = await fetch("/api/workflows");
+      if (res.status === 401) {
+        clearDashboardDataPrefetch();
+        notifyAuthUnauthorized();
+      }
       if (res.ok) {
         const data = await res.json();
         setWorkflows(data.workflows);
@@ -317,6 +322,10 @@ export default function TransactionsPage() {
     categoriesLoadedRef.current = true;
     try {
       const res = await fetch("/api/categories");
+      if (res.status === 401) {
+        clearDashboardDataPrefetch();
+        notifyAuthUnauthorized();
+      }
       if (res.ok) {
         const data = await res.json();
         setUserCategories(data.categories ?? []);
@@ -396,6 +405,21 @@ export default function TransactionsPage() {
   }, [editType, editCategory, userCategories]);
 
   useEffect(() => {
+    if (!editDialogOpen || !editingTransaction || editCategory !== "other") {
+      return;
+    }
+    const candidate = editCustomCategory.trim().toLowerCase();
+    if (!candidate) return;
+    const matched = getCategoriesForType(editType, userCategories).find(
+      (cat) => cat.id.toLowerCase() === candidate
+    );
+    if (matched && matched.id !== "other") {
+      setEditCategory(matched.id);
+      setEditCustomCategory("");
+    }
+  }, [editCategory, editCustomCategory, editDialogOpen, editType, editingTransaction, userCategories]);
+
+  useEffect(() => {
     if (!(editType === "income" && editCategory === "exchange")) {
       setEditExchangeExpenseId("");
     }
@@ -416,9 +440,12 @@ export default function TransactionsPage() {
     setNewAmount(workflow.amount ? workflow.amount.toString() : "");
     setNewDescription(workflow.description);
 
-    const categoryIdsForType = getCategoriesForType(workflow.type, userCategories).map((c) => c.id);
-    if (categoryIdsForType.includes(workflow.category.toLowerCase())) {
-      setNewCategory(workflow.category.toLowerCase());
+    const normalizedCategory = workflow.category.trim().toLowerCase();
+    const matchedCategory = getCategoriesForType(workflow.type, userCategories).find(
+      (c) => c.id.toLowerCase() === normalizedCategory
+    );
+    if (matchedCategory) {
+      setNewCategory(matchedCategory.id);
       setCustomCategory("");
     } else {
       setNewCategory("other");
@@ -438,6 +465,7 @@ export default function TransactionsPage() {
 
   // Open edit dialog with transaction data
   const handleEditClick = (txn: Transaction) => {
+    if (txn._id.startsWith("optimistic-")) return;
     warmDialogAssets();
     setEditingTransaction(txn);
     setEditType(txn.type);
@@ -449,9 +477,11 @@ export default function TransactionsPage() {
       setEditCategory("");
       setEditCustomCategory("");
     } else {
-      const categoryIdsForType = getCategoriesForType(txn.type, userCategories).map((c) => c.id);
-      if (categoryIdsForType.includes(normalizedCategory)) {
-        setEditCategory(normalizedCategory);
+      const matchedCategory = getCategoriesForType(txn.type, userCategories).find(
+        (c) => c.id.toLowerCase() === normalizedCategory
+      );
+      if (matchedCategory) {
+        setEditCategory(matchedCategory.id);
         setEditCustomCategory("");
       } else {
         setEditCategory("other");
@@ -558,6 +588,14 @@ export default function TransactionsPage() {
         body: JSON.stringify(payload),
       });
 
+      if (res.status === 401) {
+        clearDashboardDataPrefetch();
+        notifyAuthUnauthorized();
+        setTransactions((current) => current.map((transaction) =>
+          transaction._id === editingTransaction._id ? editingTransaction : transaction
+        ));
+        return;
+      }
       if (res.ok) {
         const data = await res.json();
         if (linkedExpense && data.transaction.exchangeExpenseId === linkedExpense._id) {
@@ -652,6 +690,13 @@ export default function TransactionsPage() {
         body: JSON.stringify(payload),
       });
 
+      if (res.status === 401) {
+        clearDashboardDataPrefetch();
+        notifyAuthUnauthorized();
+        setTransactions((current) => current.filter((transaction) => transaction._id !== optimisticId));
+        return;
+      }
+
       if (res.ok) {
         const data = await res.json();
         if (linkedExpense && data.transaction.exchangeExpenseId === linkedExpense._id) {
@@ -689,6 +734,14 @@ export default function TransactionsPage() {
       const res = await fetch(`/api/transactions?id=${targetId}`, {
         method: "DELETE",
       });
+      if (res.status === 401) {
+        clearDashboardDataPrefetch();
+        notifyAuthUnauthorized();
+        if (removed) setTransactions((current) => current.some(({ _id }) => _id === targetId) ? current : [
+          ...current.slice(0, index), removed, ...current.slice(index),
+        ]);
+        return;
+      }
       if (!res.ok) {
         const data = await res.json().catch(() => null);
         throw new Error(data?.error || "Failed to delete transaction");
@@ -766,6 +819,7 @@ export default function TransactionsPage() {
                 ? getTransactionDisplayFields(linkedExpense as Transaction)
                 : null;
               const formattedDate = transactionDateFormatter.format(new Date(txn.date));
+              const isOptimistic = txn._id.startsWith("optimistic-");
               return (
                 <div
                   key={txn._id}
@@ -847,6 +901,7 @@ export default function TransactionsPage() {
                         variant="ghost"
                         size="icon"
                         aria-label="Edit transaction"
+                        disabled={isOptimistic}
                         className="size-8 text-muted-foreground hover:text-primary"
                         onMouseEnter={warmDialogAssets}
                         onFocus={warmDialogAssets}
@@ -858,10 +913,12 @@ export default function TransactionsPage() {
                         variant="ghost"
                         size="icon"
                         aria-label="Delete transaction"
+                        disabled={isOptimistic}
                         className="size-8 text-muted-foreground hover:text-destructive"
                         onMouseEnter={() => void loadTransactionDialogs()}
                         onFocus={() => void loadTransactionDialogs()}
                         onClick={() => {
+                          if (isOptimistic) return;
                           void loadTransactionDialogs();
                           setDeleteId(txn._id);
                           setDeleteDescription(display.description);

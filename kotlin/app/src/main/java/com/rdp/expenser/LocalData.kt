@@ -95,10 +95,12 @@ internal class LocalData(context: Context) : SQLiteOpenHelper(context, "expenser
     }
 
     private fun unsealText(bytes: ByteArray, scope: String): String {
-        val cipher = Cipher.getInstance("AES/GCM/NoPadding").apply {
-            init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, bytes, 0, 12))
-            updateAAD(scope.toByteArray())
-        }
+        return unsealText(Cipher.getInstance("AES/GCM/NoPadding"), bytes, scope)
+    }
+
+    private fun unsealText(cipher: Cipher, bytes: ByteArray, scope: String): String {
+        cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, bytes, 0, 12))
+        cipher.updateAAD(scope.toByteArray())
         return cipher.doFinal(bytes, 12, bytes.size - 12).decodeToString()
     }
 
@@ -107,21 +109,21 @@ internal class LocalData(context: Context) : SQLiteOpenHelper(context, "expenser
         cache.recordErase(owner, bucket, id)
     }
 
-    private fun loadBucketRaw(owner: String, bucket: String): LinkedHashMap<String, String> =
-        cache.getBucket(owner, bucket) {
-            val rows = LinkedHashMap<String, String>()
-            readableDatabase.query("records", arrayOf("id", "payload"), "owner=? AND bucket=?",
-                arrayOf(owner, bucket), null, null, "rowid").use { cursor ->
+    private fun loadBucketRaw(owner: String, bucket: String): LinkedHashMap<String, String> {
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        return readableDatabase.query("records", arrayOf("id", "payload"), "owner=? AND bucket=?",
+            arrayOf(owner, bucket), null, null, "rowid").use { cursor ->
+            LinkedHashMap<String, String>((cursor.count / 0.75f).toInt() + 1).apply {
                 while (cursor.moveToNext()) {
                     val id = cursor.getString(0)
-                    rows[id] = unsealText(cursor.getBlob(1), "$owner/$bucket/$id")
+                    put(id, unsealText(cipher, cursor.getBlob(1), "$owner/$bucket/$id"))
                 }
             }
-            rows
         }
+    }
 
     fun list(owner: String, bucket: String): List<JSONObject> =
-        loadBucketRaw(owner, bucket).values.map(::JSONObject)
+        cache.mapBucket(owner, bucket, { loadBucketRaw(owner, bucket) }, ::JSONObject)
 
     fun idSet(owner: String, bucket: String): Set<String> = cache.getIdSet(owner, bucket) {
         readableDatabase.query("records", arrayOf("id"), "owner=? AND bucket=?",

@@ -140,6 +140,34 @@ internal class LocalRecordCache {
         return rows
     }
 
+    fun <T> mapBucket(
+        owner: String,
+        bucket: String,
+        load: () -> LinkedHashMap<String, String>,
+        mapRow: (String) -> T,
+    ): List<T> {
+        if (inTransaction() || !isCacheable(owner, bucket)) return load().values.map(mapRow)
+        val bucketKey = owner to bucket
+        var cachedValues: List<String>? = null
+        var versionBefore = 0L
+        synchronized(lock) {
+            val rows = bucketCache[bucketKey]
+            if (rows != null) cachedValues = rows.values.toList()
+            versionBefore = bucketVersions[bucketKey] ?: 0L
+        }
+        cachedValues?.let { return it.map(mapRow) }
+
+        val rows = load()
+        val result = rows.values.map(mapRow)
+        if (!inTransaction()) synchronized(lock) {
+            if ((bucketVersions[bucketKey] ?: 0L) == versionBefore) {
+                bucketCache[bucketKey] = rows
+                partialRows.remove(bucketKey)
+            }
+        }
+        return result
+    }
+
     fun getIdSet(owner: String, bucket: String, load: () -> Set<String>): Set<String> {
         if (!inTransaction() && isCacheable(owner, bucket)) synchronized(lock) {
             bucketCache[owner to bucket]?.let { return HashSet(it.keys) }

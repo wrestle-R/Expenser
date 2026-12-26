@@ -354,4 +354,34 @@ class LocalRecordCacheTest {
         }
         assertEquals("current", cache.getRow("a", "transactions", "x") { error("unexpected read") })
     }
+
+    @Test
+    fun mappedBucketPreservesOrderAndDoesNotExposeCacheState() {
+        val cache = LocalRecordCache()
+        class MutableRow(var json: String)
+        var loads = 0
+        fun mapped() = cache.mapBucket("u1", "transactions", {
+            loads++
+            linkedMapOf("first" to """{"n":1}""", "second" to """{"n":2}""")
+        }) { MutableRow(it) }
+
+        val first = mapped()
+        assertEquals(listOf("""{"n":1}""", """{"n":2}"""), first.map { it.json })
+        first.first().json = """{"n":99}"""
+        assertEquals(listOf("""{"n":1}""", """{"n":2}"""), mapped().map { it.json })
+        assertEquals(1, loads)
+
+        cache.beginTx()
+        cache.recordWrite("u1", "transactions", "third", """{"n":3}""")
+        cache.endTx(commit = true) {}
+        assertEquals(listOf("""{"n":1}""", """{"n":2}""", """{"n":3}"""), mapped().map { it.json })
+
+        cache.beginTx()
+        cache.recordWrite("u1", "transactions", "first", """{"n":10}""")
+        cache.recordErase("u1", "transactions", "second")
+        cache.recordWrite("u1", "transactions", "second", """{"n":20}""")
+        cache.endTx(commit = true) {}
+        assertEquals(listOf("""{"n":3}""", """{"n":10}""", """{"n":20}"""), mapped().map { it.json })
+        assertEquals(1, loads)
+    }
 }

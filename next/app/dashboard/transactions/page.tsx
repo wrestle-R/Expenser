@@ -1,5 +1,6 @@
 "use client";
 
+import { formatTransactionAmount, formatTransactionDate } from "@/lib/transaction-format.js";
 import { fetchTransactionHistory, fetchTransactionPage } from "@/lib/fetch-transactions.js";
 import {
   clearDashboardDataPrefetch,
@@ -67,13 +68,6 @@ const DeleteTransactionDialog = dynamic(
   () => loadTransactionDialogs().then((m) => m.DeleteTransactionDialog),
   { ssr: false }
 );
-
-const transactionDateFormatter = new Intl.DateTimeFormat("en-IN", {
-  day: "numeric",
-  month: "short",
-  year: "numeric",
-});
-const numberFormatter = new Intl.NumberFormat("en-IN");
 
 type Transaction = DialogTransaction;
 type IWorkflow = DialogWorkflow;
@@ -887,7 +881,7 @@ export default function TransactionsPage() {
               const linkedExpenseDisplay = linkedExpense
                 ? getTransactionDisplayFields(linkedExpense as Transaction)
                 : null;
-              const formattedDate = transactionDateFormatter.format(new Date(txn.date));
+              const formattedDate = formatTransactionDate(new Date(txn.date), true);
               const isOptimistic = txn._id.startsWith("optimistic-");
               return (
                 <div
@@ -955,7 +949,7 @@ export default function TransactionsPage() {
                           }`}
                         >
                           {txn.type === "income" ? "+" : "-"}₹
-                          <span className={numberClassName}>{numberFormatter.format(txn.amount)}</span>
+                          <span className={numberClassName}>{formatTransactionAmount(txn.amount)}</span>
                         </p>
                         {(txn.splitAmount || 0) > 0 && (
                             <p className="flex items-center justify-end gap-1 text-[10px] text-orange-500">

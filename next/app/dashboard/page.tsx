@@ -1,5 +1,6 @@
 "use client";
 
+import { formatTransactionAmount, formatTransactionDate } from "@/lib/transaction-format.js";
 import { fetchTransactionPage } from "@/lib/fetch-transactions.js";
 import { consumePrefetchedRecentTransactions } from "@/lib/dashboard-data-prefetch";
 
@@ -21,12 +22,6 @@ import {
 import { AuthNavLink } from "@/components/auth-nav-link";
 import { cn } from "@/lib/utils";
 import { getTransactionDisplayFields } from "@/lib/transaction-review.js";
-
-const recentDateFormatter = new Intl.DateTimeFormat("en-IN", {
-  day: "numeric",
-  month: "short",
-});
-const numberFormatter = new Intl.NumberFormat("en-IN");
 
 interface Transaction {
   _id: string;
@@ -161,7 +156,7 @@ export default function DashboardPage() {
             </p>
             <p className="text-4xl font-bold mt-1 flex items-center gap-1">
               <IndianRupee className="size-8" />
-              <span className={numberClassName}>{numberFormatter.format(totalBalance)}</span>
+              <span className={numberClassName}>{formatTransactionAmount(totalBalance)}</span>
             </p>
           </div>
           <div className="text-right">
@@ -188,7 +183,7 @@ export default function DashboardPage() {
               </div>
               <p className="text-2xl font-bold flex items-center gap-0.5">
                 <IndianRupee className="size-5" />
-                <span className={numberClassName}>{numberFormatter.format(balance)}</span>
+                <span className={numberClassName}>{formatTransactionAmount(balance)}</span>
               </p>
             </Card>
           );
@@ -245,7 +240,7 @@ export default function DashboardPage() {
                         </p>
                         <p className="text-xs text-muted-foreground">
                           {config.label} &middot;{" "}
-                          {recentDateFormatter.format(new Date(txn.date))}
+                          {formatTransactionDate(new Date(txn.date), false)}
                         </p>
                         {txn.reviewStatus === "needs_category" && (
                           <p className="text-xs text-amber-600">Choose category</p>
@@ -261,7 +256,7 @@ export default function DashboardPage() {
                     >
                       {txn.type === "income" ? "+" : "-"}
                       <IndianRupee className="size-3.5" />
-                      <span className={numberClassName}>{numberFormatter.format(txn.amount)}</span>
+                      <span className={numberClassName}>{formatTransactionAmount(txn.amount)}</span>
                     </p>
                   </div>
                 );

@@ -403,6 +403,7 @@ internal fun SmsPage(ledger: Ledger, revision: Long, go: (String) -> Unit, feedb
 @Composable
 internal fun ReviewPage(ledger: Ledger, revision: Long, close: () -> Unit) {
     val reviews = remember(ledger, revision) { ledger.data.list(ledger.owner, "reviews").asReversed() }
+    val pendingIds = remember(ledger, revision) { ledger.data.idSet(ledger.owner, "sms_pending") }
     val colors = appColors
     var discard by remember { mutableStateOf<JSONObject?>(null) }
     var selected by rememberSaveable { mutableStateOf<String?>(null) }
@@ -437,7 +438,7 @@ internal fun ReviewPage(ledger: Ledger, revision: Long, close: () -> Unit) {
             items(reviews, key = { it.text("_id") }) { row ->
                 AppCard {
                     val id = row.text("_id")
-                    val retrying = ledger.data.get(ledger.owner, "sms_pending", id) != null
+                    val retrying = id in pendingIds
                     val sender = row.text("bankName").ifBlank { row.text("sender") }.ifBlank {
                         row.optJSONObject("envelope")?.text("sender").orEmpty().ifBlank { "Bank message" }
                     }
@@ -486,10 +487,12 @@ internal fun ReviewPage(ledger: Ledger, revision: Long, close: () -> Unit) {
     }
 }
 
+private val convertCreditRegex = Regex("credit|refund|reversal|lien_removed", RegexOption.IGNORE_CASE)
+
 @Composable
 private fun ConvertMessage(ledger: Ledger, row: JSONObject, close: () -> Unit) {
     val colors = appColors
-    val credit = Regex("credit|refund|reversal|lien_removed", RegexOption.IGNORE_CASE).containsMatchIn(row.text("eventType"))
+    val credit = convertCreditRegex.containsMatchIn(row.text("eventType"))
     var type by rememberSaveable { mutableStateOf(if (credit) "income" else "expense") }
     var amount by rememberSaveable { mutableStateOf(row.text("amount")) }
     var description by rememberSaveable { mutableStateOf(row.text("summary")) }

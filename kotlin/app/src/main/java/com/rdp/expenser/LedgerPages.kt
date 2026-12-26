@@ -43,12 +43,17 @@ internal fun JSONObject.net(): Double {
     return if (text("type") == "income") amount else -amount + number("splitAmount")
 }
 
+private val shortDateFormatter = java.time.format.DateTimeFormatter.ofPattern("d MMM", java.util.Locale.ENGLISH)
+private val reminderTimeFormatter = java.time.format.DateTimeFormatter.ofPattern("HH:mm")
+private val analysisMonthFormatter = java.time.format.DateTimeFormatter.ofPattern("MMMM yyyy")
+
 internal fun Ledger.balances(rows: List<JSONObject>): Map<String, Double> {
     val accounts = profile.optJSONArray("balanceAccounts").objects().associateBy { it.text("paymentMethod") }
-    val pending = if (cloud) data.edits(owner, "profile") else emptyList()
+    val localSettings = methods.associateWith { setting("opening-$it") }
+    val pending = if (cloud && localSettings.values.any { it.has("value") }) data.edits(owner, "profile") else emptyList()
     val openings = methods.associateWith { method ->
         val account = accounts[method]
-        val local = setting("opening-$method")
+        val local = localSettings.getValue(method)
         val override = local.has("value") && (!cloud ||
             pending.any { it.body.optJSONObject("balances")?.has(method) == true })
         val value = if (override) local.number("value") else account?.number("openingBalance") ?: 0.0
@@ -219,7 +224,7 @@ private fun LedgerTransaction(row: JSONObject, hidden: Boolean, compact: Boolean
     val income = row.text("type") == "income"
     val ink = if (income) colors.success else colors.error
     val pending = row.text("reviewStatus") == "needs_category"
-    val date = row.day()?.format(java.time.format.DateTimeFormatter.ofPattern("d MMM", java.util.Locale.ENGLISH))
+    val date = row.day()?.format(shortDateFormatter)
     val metadata = listOfNotNull(paymentName(row.text("paymentMethod")), date.takeUnless { it.isNullOrBlank() },
         "Choose category".takeIf { pending && compact }).joinToString(" · ")
     Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -262,7 +267,7 @@ private fun ScheduledReminders(ledger: Ledger, revision: Long) {
                 weight = FontWeight.SemiBold, modifier = Modifier.padding(top = 12.dp))
             val zone = event.text("timeZone")
             val time = runCatching { java.time.Instant.parse(event.text("scheduledAt")).atZone(java.time.ZoneId.of(zone))
-                .format(java.time.format.DateTimeFormatter.ofPattern("HH:mm")) }.getOrDefault("")
+                .format(reminderTimeFormatter) }.getOrDefault("")
             val status = when (event.text("status")) {
                 "skipped" -> "Skipped today"
                 "recorded" -> "Recorded"
@@ -566,7 +571,7 @@ internal fun AnalysisPage(ledger: Ledger, revision: Long) {
             }
             AppCard(padding = PaddingValues(18.dp)) {
                 AppText("This month by category", 18, weight = FontWeight.Bold)
-                val monthLabel = month.format(java.time.format.DateTimeFormatter.ofPattern("MMMM yyyy"))
+                val monthLabel = month.format(analysisMonthFormatter)
                 AppText("$monthLabel · ${recent.size} expense transactions", 13, colors.muted,
                     modifier = Modifier.padding(top = 4.dp))
                 if (categories.isEmpty()) {

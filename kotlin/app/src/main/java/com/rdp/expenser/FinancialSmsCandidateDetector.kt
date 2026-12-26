@@ -34,16 +34,18 @@ internal object FinancialSmsCandidateDetector {
   fun hasUpdatedParser(message: String) =
     CompactBankSms.parse(message) != null || barodaWithdrawal.containsMatchIn(message)
 
+  private val whitespace = Regex("\\s+")
+  private val lienOrCheque = Regex("\\b(lien|cheque)\\b", RegexOption.IGNORE_CASE)
   private val suffixOrBareAmount = Regex("(?:[0-9][0-9,]*(?:\\.[0-9]{1,2})?\\s+INR\\b|\\b(?:debited|credited)\\s+by\\s+[0-9][0-9,]*(?:\\.[0-9]{1,2})?\\s+(?:on|trf|transfer|to|from)\\b)", RegexOption.IGNORE_CASE)
 
   fun isCandidate(message: String): Boolean {
-    val normalized = message.replace(Regex("\\s+"), " ").trim()
+    val normalized = message.replace(whitespace, " ").trim()
     if (normalized.length < 12 || isPromotion(normalized)) return false
     if (
       clearlyUnrelated.containsMatchIn(normalized) &&
       !completedOrReviewAction.containsMatchIn(normalized)
     ) return false
-    if (Regex("\\b(lien|cheque)\\b", RegexOption.IGNORE_CASE).containsMatchIn(normalized)) {
+    if (lienOrCheque.containsMatchIn(normalized)) {
       return action.containsMatchIn(normalized)
     }
     return (amount.containsMatchIn(normalized) || suffixOrBareAmount.containsMatchIn(normalized)) && action.containsMatchIn(normalized)
@@ -51,6 +53,8 @@ internal object FinancialSmsCandidateDetector {
 }
 
 internal object SmsNotificationTextSelector {
+  private val whitespace = Regex("\\s+")
+
   fun select(
     bigText: String?,
     textLines: List<String>,
@@ -65,7 +69,7 @@ internal object SmsNotificationTextSelector {
     }
     return candidates
       .asSequence()
-      .map { it.replace(Regex("\\s+"), " ").trim() }
+      .map { it.replace(whitespace, " ").trim() }
       .firstOrNull { it.isNotBlank() }
   }
 }

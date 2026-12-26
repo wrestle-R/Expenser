@@ -55,6 +55,11 @@ internal fun NumericField(label: String, value: String, modifier: Modifier = Mod
             onDone = { if (onDone != null) onDone() else focus.clearFocus() }))
 }
 
+private val creditEventRegex = Regex("credit|refund|reversal|lien_removed", RegexOption.IGNORE_CASE)
+private val scheduleTimeRegex = Regex("(?:[01][0-9]|2[0-3]):[0-5][0-9]")
+private val reviewTimestampFormat = DateTimeFormatter.ofPattern("d MMM · HH:mm")
+private val entryDateFormat = DateTimeFormatter.ofPattern("d MMM yyyy")
+
 @Composable
 internal fun EntryPage(ledger: Ledger, revision: Long, workflow: Boolean, original: JSONObject?,
     preset: JSONObject?, done: () -> Unit, delete: (() -> Unit)? = null) {
@@ -63,7 +68,7 @@ internal fun EntryPage(ledger: Ledger, revision: Long, workflow: Boolean, origin
     val limited = original?.text("reviewStatus") == "needs_category" && !workflow
     val modal = delete != null
     val eventType = preset?.text("eventType").orEmpty()
-    val suggestedType = if (Regex("credit|refund|reversal|lien_removed", RegexOption.IGNORE_CASE).containsMatchIn(eventType)) "income" else "expense"
+    val suggestedType = if (creditEventRegex.containsMatchIn(eventType)) "income" else "expense"
     var type by rememberSaveable { mutableStateOf(source.text("type").ifBlank { suggestedType }) }
     var name by rememberSaveable { mutableStateOf(source.text("name")) }
     var description by rememberSaveable { mutableStateOf(source.text("description").ifBlank { preset?.text("summary").orEmpty() }) }
@@ -116,7 +121,7 @@ internal fun EntryPage(ledger: Ledger, revision: Long, workflow: Boolean, origin
             exchangeVisible && total != null && total > (remainingExpenses[exchange] ?: 0.0) ->
                 "Enter no more than ${money(remainingExpenses[exchange] ?: 0.0)} for this expense."
             scheduleOn && (total == null || days.isBlank()) -> "Enter an amount and select at least one day."
-            scheduleOn && !at.matches(Regex("(?:[01][0-9]|2[0-3]):[0-5][0-9]")) -> "Enter a 24-hour time as HH:mm."
+            scheduleOn && !at.matches(scheduleTimeRegex) -> "Enter a 24-hour time as HH:mm."
             scheduleOn && runCatching { ZoneId.of(zone.trim()) }.isFailure -> "Enter a valid time zone."
             else -> ""
         }
@@ -187,7 +192,7 @@ internal fun EntryPage(ledger: Ledger, revision: Long, workflow: Boolean, origin
                 AppText(source.label(), 16, weight = FontWeight.SemiBold)
                 val account = source.text("importedAccountSuffix").takeIf(String::isNotBlank)?.let { " •••• $it" }.orEmpty()
                 val timestamp = runCatching { Instant.parse(source.text("date")).atZone(ZoneId.systemDefault())
-                    .format(DateTimeFormatter.ofPattern("d MMM · HH:mm")) }.getOrDefault("")
+                    .format(reviewTimestampFormat) }.getOrDefault("")
                 val details = listOf(money(source.number("amount")), paymentName(source.text("paymentMethod")) + account, timestamp)
                 AppText(details.filter(String::isNotBlank).joinToString(" · "), 12, colors.muted)
             }
@@ -284,7 +289,7 @@ internal fun EntryPage(ledger: Ledger, revision: Long, workflow: Boolean, origin
         }
         if (!workflow && !limited && original != null) {
             val selected = LocalDate.parse(day)
-            AppButton("Date · ${selected.format(DateTimeFormatter.ofPattern("d MMM yyyy"))}", {
+            AppButton("Date · ${selected.format(entryDateFormat)}", {
                 DatePickerDialog(ledger.activity, pickerTheme, { _, y, m, d -> day = LocalDate.of(y, m + 1, d).toString() },
                     selected.year, selected.monthValue - 1, selected.dayOfMonth).show()
             }, Modifier.fillMaxWidth(), icon = "calendar-outline", outlined = true)

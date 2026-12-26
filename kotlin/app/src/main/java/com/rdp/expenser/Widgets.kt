@@ -36,12 +36,30 @@ private fun widgetAction(context: Context, route: String): PendingIntent =
 
 class TransactionsWidget : AppWidgetProvider() {
     override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) {
-        for (id in ids) render(context, manager, id)
+        val pending = goAsync()
+        val app = context.applicationContext
+        val targets = ids.copyOf()
+        widgetRefreshes.execute {
+            try {
+                val widgetManager = AppWidgetManager.getInstance(app)
+                for (id in targets) render(app, widgetManager, id)
+            } finally {
+                pending.finish()
+            }
+        }
         SyncWorker.enqueue(context)
     }
 
     override fun onAppWidgetOptionsChanged(context: Context, manager: AppWidgetManager, id: Int, options: Bundle) {
-        render(context, manager, id)
+        val pending = goAsync()
+        val app = context.applicationContext
+        widgetRefreshes.execute {
+            try {
+                render(app, AppWidgetManager.getInstance(app), id)
+            } finally {
+                pending.finish()
+            }
+        }
     }
 
     companion object {

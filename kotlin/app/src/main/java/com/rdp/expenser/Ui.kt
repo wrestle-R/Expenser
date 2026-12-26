@@ -92,13 +92,14 @@ internal class Ledger(val activity: MainActivity, val owner: String) {
     val profile get() = data.get(owner, "profile", PROFILE_ID) ?: JSONObject()
     private data class TransactionSnapshot(val revision: Long, val rows: List<JSONObject>)
     @Volatile private var transactionSnapshot: TransactionSnapshot? = null
-    fun cachedTransactions(revision: Long): List<JSONObject>? = transactionSnapshot?.takeIf { it.revision == revision }?.rows
+    fun cachedTransactions(revision: Long = data.transactionRevision): List<JSONObject>? =
+        transactionSnapshot?.takeIf { it.revision == data.transactionRevision }?.rows
     val transactions: List<JSONObject>
         get() {
-            val currentRevision = data.revision.value
-            cachedTransactions(currentRevision)?.let { return it }
+            val currentRevision = data.transactionRevision
+            transactionSnapshot?.takeIf { it.revision == currentRevision }?.let { return it.rows }
             val rows = data.list(owner, "transactions").sortedByDescending { it.text("date") }
-            if (data.revision.value == currentRevision) transactionSnapshot = TransactionSnapshot(currentRevision, rows)
+            if (data.transactionRevision == currentRevision) transactionSnapshot = TransactionSnapshot(currentRevision, rows)
             return rows
         }
     val methods get() = profile.optJSONArray("paymentMethods").strings().ifEmpty { paymentMethods }
@@ -154,7 +155,8 @@ internal class Ledger(val activity: MainActivity, val owner: String) {
 @Composable
 internal fun rememberLedgerTransactions(ledger: Ledger, revision: Long, enabled: Boolean = true): List<JSONObject>? =
     key(ledger, enabled) {
-        produceState(if (enabled) ledger.cachedTransactions(revision) else null, revision) {
+        val txRevision = ledger.data.transactionRevision
+        produceState(if (enabled) ledger.cachedTransactions(txRevision) else null, txRevision) {
             if (enabled) value = withContext(Dispatchers.IO) { ledger.transactions }
         }.value
     }

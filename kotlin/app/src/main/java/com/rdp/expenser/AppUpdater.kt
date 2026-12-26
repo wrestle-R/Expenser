@@ -48,6 +48,9 @@ internal data class NativeRelease(
         "notes" to JSONArray(notes))
 
     companion object {
+        private val versionRegex = Regex("\\d+\\.\\d+\\.\\d+")
+        private val digestRegex = Regex("[a-f0-9]{64}")
+
         fun read(row: JSONObject): NativeRelease {
             require(row.text("packageName") == BuildConfig.APPLICATION_ID)
             val version = row.getString("version")
@@ -55,8 +58,8 @@ internal data class NativeRelease(
             val digest = row.getString("sha256")
             val url = row.getString("apkUrl").toHttpUrl()
             val size = row.getLong("size")
-            require(version.matches(Regex("\\d+\\.\\d+\\.\\d+")) && code > 0)
-            require(digest.matches(Regex("[a-f0-9]{64}")) && size in 1..APK_LIMIT)
+            require(version.matches(versionRegex) && code > 0)
+            require(digest.matches(digestRegex) && size in 1..APK_LIMIT)
             require(trustedTransport(url) && url.username.isEmpty() && url.password.isEmpty())
             require(url.host == BuildConfig.UPDATE_URL.toHttpUrl().host)
             return NativeRelease(version, code, digest, url.toString(), size,
@@ -68,8 +71,9 @@ internal data class NativeRelease(
 internal class AppUpdater(private val app: ExpenserApp) {
     private val data get() = app.data
     private val files get() = File(app.filesDir, "updates").apply { mkdirs() }
-    private val installed get() = app.packageManager.getPackageInfo(app.packageName,
-        PackageManager.GET_SIGNING_CERTIFICATES)
+    private val installed by lazy {
+        app.packageManager.getPackageInfo(app.packageName, PackageManager.GET_SIGNING_CERTIFICATES)
+    }
 
     fun release(): NativeRelease? = data.get(UPDATE_OWNER, UPDATE_BUCKET, "release")?.let(NativeRelease::read)
     fun installedCode(): Long = installed.longVersionCode

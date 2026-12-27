@@ -1,27 +1,40 @@
 function sortBalanceReconciliationHistory(alerts) {
-  return [...alerts].sort(
-    (left, right) =>
-      new Date(right.createdAt).getTime() - new Date(left.createdAt).getTime()
-  );
+  return alerts
+    .map((alert) => ({ alert, time: new Date(alert.createdAt).getTime() }))
+    .sort((left, right) => right.time - left.time)
+    .map(({ alert }) => alert);
 }
 
 function getBalanceReconciliationStats(alerts) {
-  const history = sortBalanceReconciliationHistory(alerts);
+  return summarizeSortedBalanceHistory(sortBalanceReconciliationHistory(alerts));
+}
+
+function summarizeSortedBalanceHistory(history) {
+  let pendingCount = 0;
+  let appliedCount = 0;
+  let keptCount = 0;
+  let totalAbsoluteDifference = 0;
+  const latest = history[0];
+
+  for (const alert of history) {
+    if (alert.status === "pending") pendingCount += 1;
+    else if (alert.status === "applied") appliedCount += 1;
+    else if (alert.status === "kept") keptCount += 1;
+
+    totalAbsoluteDifference += Math.abs(Number(alert.difference));
+  }
 
   return {
     totalCount: history.length,
-    pendingCount: history.filter((alert) => alert.status === "pending").length,
-    appliedCount: history.filter((alert) => alert.status === "applied").length,
-    keptCount: history.filter((alert) => alert.status === "kept").length,
-    totalAbsoluteDifference: Number(
-      history
-        .reduce((sum, alert) => sum + Math.abs(Number(alert.difference)), 0)
-        .toFixed(2)
-    ),
-    latestDifference: history[0] ? Number(history[0].difference) : 0,
-    latestCreatedAt: history[0]?.createdAt ?? null,
+    pendingCount,
+    appliedCount,
+    keptCount,
+    totalAbsoluteDifference: Number(totalAbsoluteDifference.toFixed(2)),
+    latestDifference: latest ? Number(latest.difference) : 0,
+    latestCreatedAt: latest?.createdAt ?? null,
   };
 }
 
 exports.sortBalanceReconciliationHistory = sortBalanceReconciliationHistory;
 exports.getBalanceReconciliationStats = getBalanceReconciliationStats;
+exports.summarizeSortedBalanceHistory = summarizeSortedBalanceHistory;

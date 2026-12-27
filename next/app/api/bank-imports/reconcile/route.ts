@@ -1,10 +1,7 @@
 import { NextResponse } from "next/server";
 import { financialRead, financialWrite, hydrate, type Cipher } from "@/lib/financial-db";
 import { readEncryptedBalances, rebaseEncryptedBalance, refreshEncryptedBalances } from "@/lib/encrypted-transaction-storage.mjs";
-import {
-  getBalanceReconciliationStats,
-  sortBalanceReconciliationHistory,
-} from "@/lib/balance-reconciliation";
+import { summarizeSortedBalanceHistory } from "@/lib/balance-reconciliation";
 import { getAuthenticatedUser } from "@/lib/auth";
 import { getReconciliationOpeningBalance } from "@/lib/bank-import-balance.js";
 import {
@@ -78,10 +75,10 @@ export async function GET(req: Request) {
       const rows = await db<BalanceReconciliationAlertRow[]>`
         select * from balance_reconciliation_alerts where user_id = ${userId} order by created_at desc
       `;
-      const fullHistory = sortBalanceReconciliationHistory(
-        (await hydrate(db, key, "balance_reconciliation_alerts", userId, rows)).map(mapBalanceReconciliationAlertRow),
-      );
-      return NextResponse.json({ alerts, history: fullHistory.slice(0, 20), stats: getBalanceReconciliationStats(fullHistory) });
+      // Hydration keeps the database's newest-first order.
+      const fullHistory = (await hydrate(db, key, "balance_reconciliation_alerts", userId, rows))
+        .map(mapBalanceReconciliationAlertRow);
+      return NextResponse.json({ alerts, history: fullHistory.slice(0, 20), stats: summarizeSortedBalanceHistory(fullHistory) });
     });
   } catch (error) {
     console.error("[API /bank-imports/reconcile GET] Error:", error instanceof Error ? error.name : "UnknownError");

@@ -26,3 +26,8 @@ export function sortBalanceReconciliationHistory<
 export function getBalanceReconciliationStats(
   alerts: BalanceReconciliationHistoryItem[]
 ): BalanceReconciliationStats;
+
+/** Rows must be ordered by createdAt descending, including for rounding totals. */
+export function summarizeSortedBalanceHistory(
+  history: BalanceReconciliationHistoryItem[]
+): BalanceReconciliationStats;

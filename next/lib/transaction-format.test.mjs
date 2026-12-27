@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { formatTransactionAmount, formatTransactionDate } from "./transaction-format.js";
+import { calendarDateKey, formatTransactionAmount, formatTransactionDate } from "./transaction-format.js";
 
 test("transaction amounts retain en-IN grouping, rounding, and signs", () => {
   const numbers = new Intl.NumberFormat("en-IN");
@@ -41,4 +41,17 @@ test("recent and full transaction dates follow the local calendar in en-IN", () 
     }
     assert.throws(() => formatTransactionDate(new Date(NaN), includeYear), RangeError);
   }
+});
+
+test("calendar keys group transactions by local day across midnight", () => {
+  const lastMinute = new Date(2024, 1, 29, 23, 59);
+  assert.equal(calendarDateKey(new Date(lastMinute.toISOString())), "2024-02-29");
+  assert.equal(calendarDateKey(new Date(lastMinute.getTime() + 60000)), "2024-03-01");
+  assert.equal(calendarDateKey(new Date(2026, 11, 31)), "2026-12-31");
+  const early = new Date(2026, 0, 1);
+  early.setFullYear(7);
+  assert.equal(calendarDateKey(early), "0007-01-01");
+  early.setFullYear(0);
+  assert.equal(calendarDateKey(early), "0001-01-01");
+  assert.throws(() => calendarDateKey(new Date(NaN)), RangeError);
 });

@@ -36,3 +36,13 @@ export function formatTransactionDate(date, includeYear) {
   const dayMonth = date.getDate() + " " + months[date.getMonth()];
   return includeYear ? dayMonth + " " + year : dayMonth;
 }
+
+// Calendar buckets follow the viewer's local day, even for UTC timestamps.
+export function calendarDateKey(date) {
+  const year = date.getFullYear();
+  if (Number.isNaN(year)) throw new RangeError("Invalid time value");
+  // Match yyyy's year of era for dates before AD 1.
+  const yyyy = String(year > 0 ? year : 1 - year).padStart(4, "0");
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  return `${yyyy}-${month}-${String(date.getDate()).padStart(2, "0")}`;
+}

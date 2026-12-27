@@ -1,5 +1,6 @@
 "use client";
 
+import { calendarDateKey } from "@/lib/transaction-format.js";
 import { fetchTransactionHistory } from "@/lib/fetch-transactions.js";
 
 import React, { useState, useEffect, useMemo } from "react";
@@ -104,7 +105,7 @@ export default function CalendarPage() {
   const eventsByDate = useMemo(() => {
     const map: Record<string, Transaction[]> = {};
     transactions.forEach((event) => {
-      const dateKey = format(new Date(event.date), "yyyy-MM-dd");
+      const dateKey = calendarDateKey(new Date(event.date));
       if (!map[dateKey]) map[dateKey] = [];
       map[dateKey].push(event);
     });
@@ -292,7 +293,7 @@ function MonthView({ calendarDays, currentMonth, eventsByDate, today, maxVisible
       {/* Calendar cells */}
       <div className="grid grid-cols-7">
         {calendarDays.map((day: Date, idx: number) => {
-          const dateKey = format(day, "yyyy-MM-dd");
+          const dateKey = calendarDateKey(day);
           const dayEvents = eventsByDate[dateKey] || [];
           const isCurrentMonth = isSameMonth(day, currentMonth);
           const isCurrentDay = isSameDay(day, today);
@@ -391,7 +392,7 @@ function WeekView({ currentMonth, eventsByDate, numberClassName, today = new Dat
     <div className="border rounded-xl overflow-hidden bg-card">
       <div className="divide-y">
         {weekDays.map((day) => {
-          const dateKey = format(day, "yyyy-MM-dd");
+          const dateKey = calendarDateKey(day);
           const dayEvents = eventsByDate[dateKey] || [];
           const isCurrentDay = isSameDay(day, today);
 
@@ -555,7 +556,7 @@ function TwoColumnView({
 }: TwoColumnViewProps) {
   const weekDays = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
-  const selectedDateStr = format(selectedDate, "yyyy-MM-dd");
+  const selectedDateStr = calendarDateKey(selectedDate);
   const selectedDayEvents = eventsByDate[selectedDateStr] ?? [];
 
   return (
@@ -572,7 +573,7 @@ function TwoColumnView({
           </div>
           <div className="grid grid-cols-7">
             {calendarDays.map((day: Date, idx: number) => {
-              const dateKey = format(day, "yyyy-MM-dd");
+              const dateKey = calendarDateKey(day);
               const dayEvents = eventsByDate[dateKey] || [];
               const isCurrentMonth = isSameMonth(day, currentMonth);
               const isCurrentDay = isSameDay(day, today);

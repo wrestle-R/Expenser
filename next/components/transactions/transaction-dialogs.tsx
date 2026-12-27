@@ -31,6 +31,7 @@ import {
   TrendingUp,
   Zap,
 } from "lucide-react";
+import { formatTransactionDate } from "@/lib/transaction-format.js";
 import { cn } from "@/lib/utils";
 import type { ExchangeAwareTransaction } from "@/lib/transaction-analysis";
 import { getTransactionDisplayFields } from "@/lib/transaction-review.js";
@@ -81,11 +82,6 @@ const methodConfig = {
   splitwise: { label: "Splitwise", icon: ArrowRightLeft, color: "text-orange-500" },
 };
 
-const expenseOptionDateFormatter = new Intl.DateTimeFormat("en-IN", {
-  day: "numeric",
-  month: "short",
-});
-
 function formatExpenseOptionLabel(
   transaction: Pick<ExchangeAwareTransaction, "_id" | "description" | "category" | "date">,
   remainingAmount: number
@@ -95,8 +91,9 @@ function formatExpenseOptionLabel(
     category: transaction.category,
     reviewStatus: "active",
   });
-  return `${display.description} • ${display.category} • ${expenseOptionDateFormatter.format(
-    new Date(transaction.date || 0)
+  return `${display.description} • ${display.category} • ${formatTransactionDate(
+    new Date(transaction.date || 0),
+    false
   )} • ₹${remainingAmount.toFixed(2)} left`;
 }
 

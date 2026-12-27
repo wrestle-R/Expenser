@@ -13,7 +13,6 @@ import {
 } from "@/lib/auth-session-cookie";
 
 import React, { useEffect, useState, useCallback, useMemo, useRef } from "react";
-import dynamic from "next/dynamic";
 import { useUserContext } from "@/context/UserContext";
 import { useStealthMode } from "@/context/StealthContext";
 import { useSearchParams } from "next/navigation";
@@ -56,18 +55,7 @@ import type {
 const loadTransactionDialogs = () =>
   import("@/components/transactions/transaction-dialogs");
 
-const AddTransactionDialog = dynamic(
-  () => loadTransactionDialogs().then((m) => m.AddTransactionDialog),
-  { ssr: false }
-);
-const EditTransactionDialog = dynamic(
-  () => loadTransactionDialogs().then((m) => m.EditTransactionDialog),
-  { ssr: false }
-);
-const DeleteTransactionDialog = dynamic(
-  () => loadTransactionDialogs().then((m) => m.DeleteTransactionDialog),
-  { ssr: false }
-);
+type TransactionDialogs = Awaited<ReturnType<typeof loadTransactionDialogs>>;
 
 type Transaction = DialogTransaction;
 type IWorkflow = DialogWorkflow;
@@ -154,14 +142,18 @@ export default function TransactionsPage() {
   const [workflows, setWorkflows] = useState<IWorkflow[]>([]);
   const [userCategories, setUserCategories] = useState<UserCategory[]>([]);
   const [loading, setLoading] = useState(true);
-  const [dialogOpen, setDialogOpen] = useState(false);
+  const [dialogs, setDialogs] = useState<TransactionDialogs | null>(null);
+  const [dialogLoadFailed, setDialogLoadFailed] = useState(false);
+  const dialogsRequested = useRef(false);
+  const [activeDialog, setActiveDialog] = useState<"add" | "edit" | { deleteId: string } | null>(null);
+  const dialogOpen = activeDialog === "add";
+  const editDialogOpen = activeDialog === "edit";
+  const deleteId = activeDialog && typeof activeDialog === "object" ? activeDialog.deleteId : null;
 
   // Edit dialog state
-  const [editDialogOpen, setEditDialogOpen] = useState(false);
   const [editingTransaction, setEditingTransaction] = useState<Transaction | null>(null);
 
   // Delete confirmation state
-  const [deleteId, setDeleteId] = useState<string | null>(null);
   const [deleteDescription, setDeleteDescription] = useState("");
   const [deleting, setDeleting] = useState(false);
 
@@ -387,16 +379,30 @@ export default function TransactionsPage() {
     }
   }, []);
 
+  // Reuse the module loaded on hover or focus when the user opens a form.
+  const prepareDialogs = useCallback(() => {
+    if (dialogsRequested.current) return;
+    dialogsRequested.current = true;
+    setDialogLoadFailed(false);
+    void loadTransactionDialogs().then(setDialogs, () => {
+      dialogsRequested.current = false;
+      setDialogLoadFailed(true);
+    });
+  }, []);
+
+  // A failed form should only retry on an explicit action.
+  const preloadDialogs = activeDialog ? undefined : prepareDialogs;
+
   const warmDialogAssets = useCallback(() => {
-    void loadTransactionDialogs();
+    preloadDialogs?.();
     void ensureCategoriesLoaded();
-  }, [ensureCategoriesLoaded]);
+  }, [ensureCategoriesLoaded, preloadDialogs]);
 
   const warmAddDialog = useCallback(() => {
-    void loadTransactionDialogs();
+    preloadDialogs?.();
     void ensureWorkflowsLoaded();
     void ensureCategoriesLoaded();
-  }, [ensureCategoriesLoaded, ensureWorkflowsLoaded]);
+  }, [ensureCategoriesLoaded, ensureWorkflowsLoaded, preloadDialogs]);
 
   const refreshTransactionPage = useCallback(async () => {
     clearDashboardDataPrefetch();
@@ -423,9 +429,10 @@ export default function TransactionsPage() {
 
   useEffect(() => {
     if (searchParams.get("new") === "true") {
-      setDialogOpen(true);
+      prepareDialogs();
+      setActiveDialog("add");
     }
-  }, [searchParams]);
+  }, [searchParams, prepareDialogs]);
 
   useEffect(() => {
     if (profile?.paymentMethods.length && !newMethod) {
@@ -515,7 +522,7 @@ export default function TransactionsPage() {
   // Open edit dialog with transaction data
   const handleEditClick = (txn: Transaction) => {
     if (txn._id.startsWith("optimistic-")) return;
-    warmDialogAssets();
+    prepareDialogs();
     setEditingTransaction(txn);
     setEditType(txn.type);
     setEditAmount(txn.amount.toString());
@@ -547,7 +554,7 @@ export default function TransactionsPage() {
       setEditIsSplit(false);
       setEditSplitAmount("");
     }
-    setEditDialogOpen(true);
+    setActiveDialog("edit");
   };
 
   const handleUpdateTransaction = async () => {
@@ -627,7 +634,7 @@ export default function TransactionsPage() {
           : transaction
       )
     );
-    setEditDialogOpen(false);
+    setActiveDialog(null);
     setEditingTransaction(null);
     clearDashboardDataPrefetch();
 
@@ -735,7 +742,7 @@ export default function TransactionsPage() {
     } as Transaction;
     setTransactions((current) => [optimisticTransaction, ...current]);
     resetForm();
-    setDialogOpen(false);
+    setActiveDialog(null);
     clearDashboardDataPrefetch();
 
     try {
@@ -788,7 +795,7 @@ export default function TransactionsPage() {
     setTransactions((current) =>
       current.filter((transaction) => transaction._id !== targetId)
     );
-    setDeleteId(null);
+    setActiveDialog(null);
     clearDashboardDataPrefetch();
     try {
       const requestGeneration = getAuthSessionGeneration();
@@ -839,9 +846,9 @@ export default function TransactionsPage() {
             onMouseEnter={warmAddDialog}
             onFocus={warmAddDialog}
             onClick={() => {
-              warmAddDialog();
+              prepareDialogs();
               resetForm();
-              setDialogOpen(true);
+              setActiveDialog("add");
             }}
           >
             <Plus className="size-4 mr-1" />
@@ -977,12 +984,12 @@ export default function TransactionsPage() {
                         aria-label="Delete transaction"
                         disabled={isOptimistic}
                         className={cn(buttonVariants({ variant: "ghost", size: "icon" }), "size-8 text-muted-foreground hover:text-destructive")}
-                        onMouseEnter={() => void loadTransactionDialogs()}
-                        onFocus={() => void loadTransactionDialogs()}
+                        onMouseEnter={preloadDialogs}
+                        onFocus={preloadDialogs}
                         onClick={() => {
                           if (isOptimistic) return;
-                          void loadTransactionDialogs();
-                          setDeleteId(txn._id);
+                          prepareDialogs();
+                          setActiveDialog({ deleteId: txn._id });
                           setDeleteDescription(display.description);
                         }}
                       >
@@ -1008,10 +1015,22 @@ export default function TransactionsPage() {
         )}
       </Card>
 
-      {dialogOpen && (
-        <AddTransactionDialog
+      {!dialogs && activeDialog && (
+        dialogLoadFailed ? (
+          <div role="alert" className="fixed inset-x-4 bottom-4 z-50 mx-auto flex max-w-sm flex-wrap items-center justify-center gap-2 rounded-lg border bg-background p-3 shadow-md">
+            Couldn’t open the transaction form.
+            <Button variant="outline" onClick={prepareDialogs}>Try again</Button>
+            <Button variant="ghost" onClick={() => setActiveDialog(null)}>Cancel</Button>
+          </div>
+        ) : (
+          <p role="status" className="sr-only">Loading transaction form…</p>
+        )
+      )}
+
+      {dialogs && dialogOpen && (
+        <dialogs.AddTransactionDialog
           open={dialogOpen}
-          onOpenChange={setDialogOpen}
+          onOpenChange={(open) => { if (!open) setActiveDialog(null); }}
           workflows={workflows}
           applyWorkflow={applyWorkflow}
           newType={newType}
@@ -1046,22 +1065,24 @@ export default function TransactionsPage() {
         />
       )}
 
-      {Boolean(deleteId) && (
-        <DeleteTransactionDialog
+      {dialogs && Boolean(deleteId) && (
+        <dialogs.DeleteTransactionDialog
           open={Boolean(deleteId)}
-          onCancel={() => setDeleteId(null)}
+          onCancel={() => setActiveDialog(null)}
           onConfirm={handleConfirmDelete}
           description={deleteDescription}
           deleting={deleting}
         />
       )}
 
-      {editDialogOpen && (
-        <EditTransactionDialog
+      {dialogs && editDialogOpen && (
+        <dialogs.EditTransactionDialog
           open={editDialogOpen}
           onOpenChange={(open) => {
-            setEditDialogOpen(open);
-            if (!open) setEditingTransaction(null);
+            if (!open) {
+              setActiveDialog(null);
+              setEditingTransaction(null);
+            }
           }}
           isPendingReviewEdit={isPendingReviewEdit}
           editType={editType}

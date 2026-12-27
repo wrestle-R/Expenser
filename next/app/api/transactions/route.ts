@@ -2,7 +2,7 @@ import { parseTransactionPage, parseTransactionRange, transactionPageCursor } fr
 import { NextResponse } from "next/server";
 import { randomUUID } from "node:crypto";
 import { financialRead, financialWrite, hydrate, type Cipher } from "@/lib/financial-db";
-import { storeFinancialRows } from "@/lib/financial-records.mjs";
+import { openFinancialRow, storeFinancialRows } from "@/lib/financial-records.mjs";
 import {
   ensureEncryptedBalances, insertEncryptedTransaction, readEncryptedBalances, refreshEncryptedBalances,
 } from "@/lib/encrypted-transaction-storage.mjs";
@@ -334,26 +334,39 @@ export async function GET(req: Request) {
     catch (error) { return NextResponse.json({ error: error instanceof Error ? error.message : "Invalid page" }, { status: 400 }); }
     return await financialRead(async (db, key) => {
       const cursor = page?.cursor;
-      const metadata = await db<(TransactionRow & { cursor_date: string; cursor_created_at: string })[]>`
-        select *, date::text as cursor_date, created_at::text as cursor_created_at
-        from transactions where user_id = ${userId} and deleted_at is null
-          ${range ? db`and date >= ${range.from}::timestamptz and date < ${range.before}::timestamptz` : db``}
-          ${cursor ? db`and (date, created_at, id) < (${cursor.date}::text::timestamptz, ${cursor.createdAt}::text::timestamptz, ${cursor.id}::uuid)` : db``}
-        order by date desc, created_at desc, id desc
+      // Keep rows with missing payloads so the decryption check can reject the page.
+      const payloadJoin = db`
+        left join expenser_private.financial_payloads p
+          on p.record_kind = 'transactions' and p.owner_id = t.user_id and p.record_id = t.id::text
+      `;
+      type PageRow = TransactionRow & { envelope?: unknown };
+      const openRow = ({ envelope, ...row }: PageRow): TransactionRow =>
+        openFinancialRow(key, "transactions", userId, row, envelope);
+      const metadata = await db<(PageRow & { cursor_date: string; cursor_created_at: string })[]>`
+        select t.*, t.date::text as cursor_date, t.created_at::text as cursor_created_at
+          ${page ? db`, p.envelope` : db``}
+        from transactions t ${page ? payloadJoin : db``}
+        where t.user_id = ${userId} and t.deleted_at is null
+          ${range ? db`and t.date >= ${range.from}::timestamptz and t.date < ${range.before}::timestamptz` : db``}
+          ${cursor ? db`and (t.date, t.created_at, t.id) < (${cursor.date}::text::timestamptz, ${cursor.createdAt}::text::timestamptz, ${cursor.id}::uuid)` : db``}
+        order by t.date desc, t.created_at desc, t.id desc
         ${page ? db`limit ${page.limit + 1}` : db``}
       `;
       const visible = page ? metadata.slice(0, page.limit) : metadata;
-      const rows = await hydrate(db, key, "transactions", userId, visible);
+      const rows = page
+        ? visible.map(openRow)
+        : await hydrate(db, key, "transactions", userId, visible);
       const transactions = rows.map(mapTransactionRow);
       let linkedExpenses: ReturnType<typeof mapTransactionRow>[] | undefined;
       if (page && params.get("include") === "exchange") {
         const visibleIds = new Set(rows.map((row) => row.id));
         const missing = [...new Set(rows.flatMap(({ exchange_expense_id: id }) => id && !visibleIds.has(id) ? [id] : []))];
         if (missing.length) {
-          const linked = await db<TransactionRow[]>`
-            select * from transactions where user_id = ${userId} and deleted_at is null and id = any(${missing}::uuid[])
+          const linked = await db<PageRow[]>`
+            select t.*, p.envelope from transactions t ${payloadJoin}
+            where t.user_id = ${userId} and t.deleted_at is null and t.id = any(${missing}::uuid[])
           `;
-          linkedExpenses = (await hydrate(db, key, "transactions", userId, linked)).map(mapTransactionRow);
+          linkedExpenses = linked.map(openRow).map(mapTransactionRow);
         } else linkedExpenses = [];
       }
       return NextResponse.json(page ? {

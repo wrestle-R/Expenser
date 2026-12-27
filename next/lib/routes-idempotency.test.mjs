@@ -23,6 +23,7 @@ test("concurrent duplicate POST requests recover in PostgreSQL", { skip: !availa
     started = true;
     database = postgres({ host: directory, port: 55439, database: "postgres", username: userInfo().username, max: 4 });
     const owner = randomUUID(), historyOwner = randomUUID(), other = randomUUID();
+    const exchangeOwner = randomUUID(), expenseId = randomUUID();
     const balanceOwners = { apply: randomUUID(), keep: randomUUID() };
     const key = () => randomBytes(32).toString("base64url");
     const cipher = createFinancialCipher({ activeKeyId: "test", keys: { test: key() }, lookupKey: key() });
@@ -31,12 +32,16 @@ test("concurrent duplicate POST requests recover in PostgreSQL", { skip: !availa
       const migration = await database.reserve();
       try { await migration.unsafe(readFileSync(new URL(`../../supabase/${file}`, import.meta.url), "utf8")); } finally { migration.release(); }
     }
-    for (const user of [owner, historyOwner, other, ...Object.values(balanceOwners)]) {
+    for (const user of [owner, historyOwner, exchangeOwner, other, ...Object.values(balanceOwners)]) {
       await database`insert into auth.users (id) values (${user})`;
       await database`insert into users (user_id,name) values (${user},'Fixture')`;
     }
     await database`insert into transactions (user_id,type,amount,payment_method,category,date,created_at)
       select ${historyOwner},'expense',10,'cash','food','2026-10-23 12:00:00.123456+00','2026-10-23 12:00:00.654321+00' from generate_series(1,1001)`;
+    await database`insert into transactions (id,user_id,type,amount,payment_method,category,date)
+      values (${expenseId},${exchangeOwner},'expense',90,'cash','food','2026-10-01')`;
+    await database`insert into transactions (user_id,type,amount,payment_method,category,date,exchange_expense_id)
+      values (${exchangeOwner},'income',20,'bank','exchange','2026-10-02',${expenseId})`;
     const alertIds = {};
     for (const [action,user] of Object.entries(balanceOwners)) {
       await database`update balances set opening_at='2026-10-01' where user_id=${user}`;
@@ -108,6 +113,29 @@ test("concurrent duplicate POST requests recover in PostgreSQL", { skip: !availa
       const excluded = await (await route('GET', undefined, `?limit=2&from=2026-10-01T00:00:00Z&before=${from}`)).json();
       assert.deepEqual(excluded, { transactions: [], nextCursor: null });
       assert.equal((await route('GET', undefined, '?from=2026-02-30T00:00:00Z&before=2026-03-12T00:00:00Z')).status, 400);
+    });
+
+    await t.test("paged exchanges require the linked payload without consuming the next page", async () => {
+      const route = financialRouteFixture(database, cipher, exchangeOwner, "transactions");
+      const first = await (await route("GET", undefined, "?limit=1&include=exchange")).json();
+      assert.equal(first.transactions.length, 1);
+      assert.equal(first.transactions[0].exchangeExpenseId, expenseId);
+      assert.equal(first.transactions[0].amount, 20);
+      assert.equal(first.linkedExpenses.length, 1);
+      assert.equal(first.linkedExpenses[0]._id, expenseId);
+      assert.equal(first.linkedExpenses[0].amount, 90);
+      assert.equal("envelope" in first.linkedExpenses[0], false);
+      const next = `?limit=1&cursor=${first.nextCursor}`;
+      const second = await (await route("GET", undefined, next)).json();
+      assert.deepEqual(second.transactions, first.linkedExpenses);
+      assert.equal(second.nextCursor, null);
+
+      // A left join must not silently hide a missing encrypted record.
+      await database`delete from expenser_private.financial_payloads
+        where owner_id = ${exchangeOwner} and record_kind = 'transactions' and record_id = ${expenseId}`;
+      assert.equal((await route("GET", undefined, "?limit=1")).status, 200);
+      assert.equal((await route("GET", undefined, "?limit=1&include=exchange")).status, 500);
+      assert.equal((await route("GET", undefined, next)).status, 500);
     });
 
     await t.test("latest balance choice resolves the batch across clients", async () => {

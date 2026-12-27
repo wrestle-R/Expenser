@@ -68,13 +68,14 @@ export async function hydrateFinancialRows(tx, cipher, kind, ownerId, rows) {
     where record_kind = ${kind} and owner_id = ${ownerId} and record_id = any(${ids}::text[])
   `;
   const byId = new Map(payloads.map((row) => [row.record_id, row.envelope]));
-  return rows.map((row, index) => {
-    const recordId = ids[index];
-    const envelope = byId.get(recordId);
-    if (!envelope || row.user_id !== ownerId) throw new Error("Encrypted financial record unavailable");
-    const fields = cipher.open({ kind, ownerId, recordId }, envelope);
-    return { ...row, ...fields };
-  });
+  return rows.map((row, index) => openFinancialRow(cipher, kind, ownerId, row, byId.get(ids[index])));
+}
+
+export function openFinancialRow(cipher, kind, ownerId, row, envelope) {
+  if (!envelope || row.user_id !== ownerId) throw new Error("Encrypted financial record unavailable");
+  const recordId = kind === "balances" ? row.payment_method : row.id;
+  const fields = cipher.open({ kind, ownerId, recordId }, envelope);
+  return { ...row, ...fields };
 }
 
 export async function lockFinancialOwner(tx, ownerId) {

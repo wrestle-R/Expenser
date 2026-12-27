@@ -110,7 +110,16 @@ test('scheduled workflows run once, catch up, skip and undo with real balance tr
     const api=financialRouteFixture(db,cipher,user,'workflows/events');
     const get=()=>api('GET');
     const skip=workflowId=>api('POST',{workflowId,localDate:clock.date,action:'skip'});
-    assert.equal((await (await get()).json()).events[0].status,'upcoming');
+    const upcoming=await get();
+    assert.equal(upcoming.headers.get('cache-control'),'no-store');
+    const [event]=(await upcoming.json()).events;
+    assert.deepEqual(event,{
+      workflowId:id, timeZone:config.timeZone, localDate:clock.date,
+      scheduledAt:new Date(clock.date+'T23:59:00+05:30').toISOString(),
+      status:'upcoming', name:'Rickshaw', amount:20, type:'expense',
+    });
+    assert.deepEqual((await (await financialRouteFixture(db,cipher,other,'workflows/events')('GET')).json()).events,[]);
+    assert.equal((await financialRouteFixture(db,cipher,null,'workflows/events')('GET')).status,401);
     assert.equal((await skip(id)).status,200);
     assert.equal((await skip(id)).status,200);
     const [due]=await db`select next_run_at from workflows where id=${id}`;
@@ -121,11 +130,28 @@ test('scheduled workflows run once, catch up, skip and undo with real balance tr
     await metadataWrite(tx=>tx`update workflows set next_run_at=${due.next_run_at} where id=${id}`);
     await execute(due.next_run_at.toISOString());
     assert.equal((await db`select count(*)::int as n from transactions where deleted_at is null`)[0].n,1);
+    assert.deepEqual((await (await get()).json()).events,[{...event,status:'recorded'}]);
     assert.equal((await skip(id)).status,200);
     assert.equal((await db`select count(*)::int as n from transactions where deleted_at is null`)[0].n,0);
     assert.equal((await readEncryptedBalances(db,cipher,user)).find(row=>row.payment_method==='cash').current_balance,0);
     const theirs=await addWorkflow(other,{...config,days:[clock.day]});
     assert.equal((await skip(theirs._id)).status,409);
+    // Neither the workflow nor its linked transaction may silently fall back
+    // to plaintext metadata if a required encrypted record is missing.
+    for (const kind of ['transactions','workflows']) {
+      const [removed]=await db`delete from expenser_private.financial_payloads
+        where owner_id=${user} and record_kind=${kind} and record_id=(
+          select case when ${kind}='workflows' then workflow_id else transaction_id end::text
+          from workflow_occurrences where workflow_id=${id} and local_date=${clock.date}
+        ) returning *`;
+      assert.ok(removed);
+      try {
+        assert.equal((await get()).status,500);
+      } finally {
+        await db`insert into expenser_private.financial_payloads ${db(removed)}`;
+      }
+      assert.equal((await get()).status,200);
+    }
     await metadataWrite(tx=>tx`delete from workflows`);
   });
   await t.test('workflow API validates schedules and preserves them for legacy clients',async()=>{

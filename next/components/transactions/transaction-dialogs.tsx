@@ -97,6 +97,32 @@ function formatExpenseOptionLabel(
   )} • ₹${remainingAmount.toFixed(2)} left`;
 }
 
+// The full expense history can contain thousands of options. Keep it out
+// of unrelated form updates such as typing an amount or a description.
+const ExpenseSelect = React.memo(function ExpenseSelect({
+  options, message, value, onChange,
+}: {
+  options: OffsettableExpenseOption[];
+  message: string;
+  value: string;
+  onChange: (value: string) => void;
+}) {
+  return (
+    <select
+      className="w-full rounded-md border bg-background px-3 py-2 text-sm"
+      value={value}
+      onChange={(event) => onChange(event.target.value)}
+    >
+      <option value="">{message || "Select an expense transaction"}</option>
+      {options.map(({ transaction, remainingAmount }) => (
+        <option key={transaction._id} value={transaction._id}>
+          {formatExpenseOptionLabel(transaction, remainingAmount)}
+        </option>
+      ))}
+    </select>
+  );
+});
+
 export function AddTransactionDialog(props: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -257,18 +283,12 @@ export function AddTransactionDialog(props: {
           {props.newType === "income" && props.newCategory === "exchange" && (
             <div className="space-y-2">
               <Label>Offsets Expense</Label>
-              <select
-                className="w-full rounded-md border bg-background px-3 py-2 text-sm"
+              <ExpenseSelect
+                options={props.exchangeExpenseOptions}
+                message={props.exchangeMessage}
                 value={props.newExchangeExpenseId}
-                onChange={(event) => props.setNewExchangeExpenseId(event.target.value)}
-              >
-                <option value="">{props.exchangeMessage || "Select an expense transaction"}</option>
-                {props.exchangeExpenseOptions.map(({ transaction, remainingAmount }) => (
-                  <option key={transaction._id} value={transaction._id}>
-                    {formatExpenseOptionLabel(transaction, remainingAmount)}
-                  </option>
-                ))}
-              </select>
+                onChange={props.setNewExchangeExpenseId}
+              />
               <p className="text-xs text-muted-foreground">
                 Exchange income reduces the selected expense in analysis only.
               </p>
@@ -499,18 +519,12 @@ export function EditTransactionDialog(props: {
           {!props.isPendingReviewEdit && props.editType === "income" && props.editCategory === "exchange" && (
             <div className="space-y-2">
               <Label>Offsets Expense</Label>
-              <select
-                className="w-full rounded-md border bg-background px-3 py-2 text-sm"
+              <ExpenseSelect
+                options={props.editExchangeExpenseOptions}
+                message={props.exchangeMessage}
                 value={props.editExchangeExpenseId}
-                onChange={(event) => props.setEditExchangeExpenseId(event.target.value)}
-              >
-                <option value="">{props.exchangeMessage || "Select an expense transaction"}</option>
-                {props.editExchangeExpenseOptions.map(({ transaction, remainingAmount }) => (
-                  <option key={transaction._id} value={transaction._id}>
-                    {formatExpenseOptionLabel(transaction, remainingAmount)}
-                  </option>
-                ))}
-              </select>
+                onChange={props.setEditExchangeExpenseId}
+              />
               <p className="text-xs text-muted-foreground">
                 Choose which expense this exchange income should offset in analysis.
               </p>

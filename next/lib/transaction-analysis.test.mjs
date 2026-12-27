@@ -59,3 +59,19 @@ test("analysis filters and spending use the same eligible expenses", () => {
   assert.equal(exports.formatMonthKey("2025-12"), "December 2025");
   assert.equal(exports.formatMonthKey("invalid"), "Unknown");
 });
+
+test("offset choices sort by instant, preserve ties and leave the history untouched", () => {
+  const expense = { type: "expense", category: "Food", amount: 100 };
+  const rows = Object.freeze([
+    { ...expense, _id: "undated" },
+    { ...expense, _id: "first", date: "2026-10-01T00:30:00+05:30" },
+    { ...expense, _id: "newest", date: "2026-09-30T19:00:00.001Z" },
+    { ...expense, _id: "second", date: "2026-09-30T19:00:00Z" },
+    { ...expense, _id: "old", date: "1969-12-31" },
+  ]);
+  const options = getOffsettableExpenses(rows);
+  assert.deepEqual(Array.from(options, (item) => item.transaction._id),
+    ["newest", "first", "second", "undated", "old"]);
+  assert.equal(options[1].transaction, rows[1]);
+  assert.equal(options[1].remainingAmount, 100);
+});

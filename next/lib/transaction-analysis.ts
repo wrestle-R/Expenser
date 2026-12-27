@@ -79,25 +79,23 @@ export function getOffsettableExpenses(
     const expenseId = transaction.exchangeExpenseId;
     exchangeByExpenseId.set(expenseId, (exchangeByExpenseId.get(expenseId) ?? 0) + Number(transaction.amount));
   }
-  return transactions
-    .filter((transaction) => transaction.type === "expense")
-    .map((transaction) => {
-      const baseAmount = getExpenseBaseAmount(transaction);
-      const appliedExchangeAmount = exchangeByExpenseId.get(transaction._id) ?? 0;
 
-      return {
-        transaction,
-        remainingAmount: Math.max(0, baseAmount - appliedExchangeAmount),
-        baseAmount,
-        appliedExchangeAmount,
-      };
-    })
-    .filter((item) => item.remainingAmount > 0 || item.transaction._id === includeExpenseId)
-    .sort(
-      (left, right) =>
-        new Date(right.transaction.date ?? 0).getTime() -
-        new Date(left.transaction.date ?? 0).getTime()
-    );
+  // History normally arrives newest first. Parse each eligible date once,
+  // and keep the original order for expenses with matching timestamps.
+  const choices = [];
+  for (const transaction of transactions) {
+    if (transaction.type !== "expense") continue;
+    const baseAmount = getExpenseBaseAmount(transaction);
+    const appliedExchangeAmount = exchangeByExpenseId.get(transaction._id) ?? 0;
+    const remainingAmount = Math.max(0, baseAmount - appliedExchangeAmount);
+    if (!(remainingAmount > 0 || transaction._id === includeExpenseId)) continue;
+
+    choices.push({
+      time: new Date(transaction.date ?? 0).getTime(),
+      option: { transaction, remainingAmount, baseAmount, appliedExchangeAmount },
+    });
+  }
+  return choices.sort((left, right) => right.time - left.time).map(({ option }) => option);
 }
 
 export function getNetExpenseByCategory(transactions: ExchangeAwareTransaction[]) {

@@ -125,6 +125,135 @@ function getCategoriesForType(
   return [...builtIns, ...customCategories];
 }
 
+const TransactionRow = React.memo(function TransactionRow({
+  txn,
+  linkedExpense,
+  numberClassName,
+  warmDialogAssets,
+  preloadDialogs,
+  handleEditClick,
+  onDelete,
+}: {
+  txn: Transaction;
+  linkedExpense?: Transaction;
+  numberClassName: string;
+  warmDialogAssets: () => void;
+  preloadDialogs?: () => void;
+  handleEditClick: (txn: Transaction) => void;
+  onDelete: (id: string, description: string) => void;
+}) {
+  const config = methodConfig[txn.paymentMethod as keyof typeof methodConfig] || methodConfig.bank;
+  const display = getTransactionDisplayFields(txn);
+  const linkedExpenseDisplay = linkedExpense
+    ? getTransactionDisplayFields(linkedExpense)
+    : null;
+  const formattedDate = formatTransactionDate(new Date(txn.date), true);
+  const isOptimistic = txn._id.startsWith("optimistic-");
+  return (
+    <div
+      className="flex items-start gap-3 p-4 transition-colors hover:bg-muted/30 [content-visibility:auto] [contain-intrinsic-size:auto_72px] sm:items-center sm:justify-between"
+    >
+      <div className="flex min-w-0 flex-1 items-start gap-3 sm:items-center">
+        <div
+          className={`shrink-0 rounded-lg p-2 ${
+            txn.type === "income"
+              ? "bg-emerald-500/10"
+              : "bg-red-500/10"
+          }`}
+        >
+          {txn.type === "income" ? (
+            <TrendingUp className="size-4 text-emerald-500" />
+          ) : (
+            <TrendingDown className="size-4 text-red-500" />
+          )}
+        </div>
+        <div className="min-w-0 flex-1">
+          <p className="break-words text-sm font-medium leading-5">
+            {display.description}
+            {(txn.splitAmount || 0) > 0 && (
+               <span className="ml-2 inline-flex items-center rounded-full bg-orange-500/10 px-1.5 py-0.5 text-[10px] font-medium text-orange-500 ring-1 ring-inset ring-orange-500/20">
+                 Split
+               </span>
+            )}
+            {txn.reviewStatus === "needs_category" && (
+              <span className="ml-2 inline-flex items-center rounded-full bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-medium text-amber-600 ring-1 ring-inset ring-amber-500/20">
+                Choose category
+              </span>
+            )}
+          </p>
+          <div className="mt-1 flex flex-wrap items-center gap-2 pr-1">
+            <span data-slot="badge" className={cn(badgeVariants({ variant: "secondary" }), "text-xs")}>
+              {config.label}
+            </span>
+            {display.category && display.category !== "General" && (
+              <span data-slot="badge" className={cn(badgeVariants({ variant: "outline" }), "max-w-full text-xs")} title={display.category}>
+                <span className="truncate">{display.category}</span>
+              </span>
+            )}
+            {linkedExpenseDisplay && (
+              <span data-slot="badge" className={cn(badgeVariants({ variant: "outline" }), "max-w-full text-xs")} title={`Offsets ${linkedExpenseDisplay.category}`}>
+                <span className="truncate">Offsets {linkedExpenseDisplay.category}</span>
+              </span>
+            )}
+            <span className="hidden text-xs text-muted-foreground sm:inline">
+              {formattedDate}
+            </span>
+          </div>
+        </div>
+      </div>
+      <div className="flex shrink-0 items-start gap-2 sm:items-center">
+        <div className="min-w-[4.5rem] text-right sm:min-w-0">
+            <p className="text-[11px] text-muted-foreground sm:hidden">
+              {formattedDate}
+            </p>
+            <p
+              className={`flex items-center justify-end gap-0.5 font-semibold tabular-nums ${
+                txn.type === "income"
+                  ? "text-emerald-500"
+                  : "text-red-500"
+              }`}
+            >
+              {txn.type === "income" ? "+" : "-"}₹
+              <span className={numberClassName}>{formatTransactionAmount(txn.amount)}</span>
+            </p>
+            {(txn.splitAmount || 0) > 0 && (
+                <p className="flex items-center justify-end gap-1 text-[10px] text-orange-500">
+                    <ArrowRightLeft className="size-2.5" />
+                    Gets back <span className={numberClassName}>₹{txn.splitAmount}</span>
+                </p>
+            )}
+        </div>
+        <div className="flex shrink-0 items-center gap-1 self-stretch">
+          <button
+            type="button"
+            data-slot="button"
+            aria-label="Edit transaction"
+            disabled={isOptimistic}
+            className={cn(buttonVariants({ variant: "ghost", size: "icon" }), "size-8 text-muted-foreground hover:text-primary")}
+            onMouseEnter={warmDialogAssets}
+            onFocus={warmDialogAssets}
+            onClick={() => handleEditClick(txn)}
+          >
+            <Pencil className="size-3.5" />
+          </button>
+          <button
+            type="button"
+            data-slot="button"
+            aria-label="Delete transaction"
+            disabled={isOptimistic}
+            className={cn(buttonVariants({ variant: "ghost", size: "icon" }), "size-8 text-muted-foreground hover:text-destructive")}
+            onMouseEnter={preloadDialogs}
+            onFocus={preloadDialogs}
+            onClick={() => onDelete(txn._id, display.description)}
+          >
+            <Trash2 className="size-3.5" />
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+});
+
 export default function TransactionsPage() {
   const { profile } = useUserContext();
   const canSplit = profile?.paymentMethods.includes("splitwise") ?? false;
@@ -391,7 +520,7 @@ export default function TransactionsPage() {
   }, []);
 
   // A failed form should only retry on an explicit action.
-  const preloadDialogs = activeDialog ? undefined : prepareDialogs;
+  const preloadDialogs = activeDialog && dialogLoadFailed ? undefined : prepareDialogs;
 
   const warmDialogAssets = useCallback(() => {
     preloadDialogs?.();
@@ -520,7 +649,7 @@ export default function TransactionsPage() {
   };
 
   // Open edit dialog with transaction data
-  const handleEditClick = (txn: Transaction) => {
+  const handleEditClick = useCallback((txn: Transaction) => {
     if (txn._id.startsWith("optimistic-")) return;
     prepareDialogs();
     setEditingTransaction(txn);
@@ -555,7 +684,14 @@ export default function TransactionsPage() {
       setEditSplitAmount("");
     }
     setActiveDialog("edit");
-  };
+  }, [prepareDialogs, userCategories]);
+
+  const handleDeleteClick = useCallback((id: string, description: string) => {
+    if (id.startsWith("optimistic-")) return;
+    prepareDialogs();
+    setActiveDialog({ deleteId: id });
+    setDeleteDescription(description);
+  }, [prepareDialogs]);
 
   const handleUpdateTransaction = async () => {
     if (!editingTransaction || loading || loadingMore || (showEditExchangeOptions && exchangeMessage)) return;
@@ -879,127 +1015,18 @@ export default function TransactionsPage() {
           </div>
         ) : (
           <div className="divide-y">
-            {transactions.map((txn) => {
-              const config = methodConfig[txn.paymentMethod as keyof typeof methodConfig] || methodConfig.bank;
-              const display = getTransactionDisplayFields(txn);
-              const linkedExpense = txn.exchangeExpenseId
-                ? transactionMap.get(txn.exchangeExpenseId)
-                : null;
-              const linkedExpenseDisplay = linkedExpense
-                ? getTransactionDisplayFields(linkedExpense as Transaction)
-                : null;
-              const formattedDate = formatTransactionDate(new Date(txn.date), true);
-              const isOptimistic = txn._id.startsWith("optimistic-");
-              return (
-                <div
-                  key={txn._id}
-                  className="flex items-start gap-3 p-4 transition-colors hover:bg-muted/30 [content-visibility:auto] [contain-intrinsic-size:auto_72px] sm:items-center sm:justify-between"
-                >
-                  <div className="flex min-w-0 flex-1 items-start gap-3 sm:items-center">
-                    <div
-                      className={`shrink-0 rounded-lg p-2 ${
-                        txn.type === "income"
-                          ? "bg-emerald-500/10"
-                          : "bg-red-500/10"
-                      }`}
-                    >
-                      {txn.type === "income" ? (
-                        <TrendingUp className="size-4 text-emerald-500" />
-                      ) : (
-                        <TrendingDown className="size-4 text-red-500" />
-                      )}
-                    </div>
-                    <div className="min-w-0 flex-1">
-                      <p className="break-words text-sm font-medium leading-5">
-                        {display.description}
-                        {(txn.splitAmount || 0) > 0 && (
-                           <span className="ml-2 inline-flex items-center rounded-full bg-orange-500/10 px-1.5 py-0.5 text-[10px] font-medium text-orange-500 ring-1 ring-inset ring-orange-500/20">
-                             Split
-                           </span>
-                        )}
-                        {txn.reviewStatus === "needs_category" && (
-                          <span className="ml-2 inline-flex items-center rounded-full bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-medium text-amber-600 ring-1 ring-inset ring-amber-500/20">
-                            Choose category
-                          </span>
-                        )}
-                      </p>
-                      <div className="mt-1 flex flex-wrap items-center gap-2 pr-1">
-                        <span data-slot="badge" className={cn(badgeVariants({ variant: "secondary" }), "text-xs")}>
-                          {config.label}
-                        </span>
-                        {display.category && display.category !== "General" && (
-                          <span data-slot="badge" className={cn(badgeVariants({ variant: "outline" }), "max-w-full text-xs")} title={display.category}>
-                            <span className="truncate">{display.category}</span>
-                          </span>
-                        )}
-                        {linkedExpenseDisplay && (
-                          <span data-slot="badge" className={cn(badgeVariants({ variant: "outline" }), "max-w-full text-xs")} title={`Offsets ${linkedExpenseDisplay.category}`}>
-                            <span className="truncate">Offsets {linkedExpenseDisplay.category}</span>
-                          </span>
-                        )}
-                        <span className="hidden text-xs text-muted-foreground sm:inline">
-                          {formattedDate}
-                        </span>
-                      </div>
-                    </div>
-                  </div>
-                  <div className="flex shrink-0 items-start gap-2 sm:items-center">
-                    <div className="min-w-[4.5rem] text-right sm:min-w-0">
-                        <p className="text-[11px] text-muted-foreground sm:hidden">
-                          {formattedDate}
-                        </p>
-                        <p
-                          className={`flex items-center justify-end gap-0.5 font-semibold tabular-nums ${
-                            txn.type === "income"
-                              ? "text-emerald-500"
-                              : "text-red-500"
-                          }`}
-                        >
-                          {txn.type === "income" ? "+" : "-"}₹
-                          <span className={numberClassName}>{formatTransactionAmount(txn.amount)}</span>
-                        </p>
-                        {(txn.splitAmount || 0) > 0 && (
-                            <p className="flex items-center justify-end gap-1 text-[10px] text-orange-500">
-                                <ArrowRightLeft className="size-2.5" />
-                                Gets back <span className={numberClassName}>₹{txn.splitAmount}</span>
-                            </p>
-                        )}
-                    </div>
-                    <div className="flex shrink-0 items-center gap-1 self-stretch">
-                      <button
-                        type="button"
-                        data-slot="button"
-                        aria-label="Edit transaction"
-                        disabled={isOptimistic}
-                        className={cn(buttonVariants({ variant: "ghost", size: "icon" }), "size-8 text-muted-foreground hover:text-primary")}
-                        onMouseEnter={warmDialogAssets}
-                        onFocus={warmDialogAssets}
-                        onClick={() => handleEditClick(txn)}
-                      >
-                        <Pencil className="size-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        data-slot="button"
-                        aria-label="Delete transaction"
-                        disabled={isOptimistic}
-                        className={cn(buttonVariants({ variant: "ghost", size: "icon" }), "size-8 text-muted-foreground hover:text-destructive")}
-                        onMouseEnter={preloadDialogs}
-                        onFocus={preloadDialogs}
-                        onClick={() => {
-                          if (isOptimistic) return;
-                          prepareDialogs();
-                          setActiveDialog({ deleteId: txn._id });
-                          setDeleteDescription(display.description);
-                        }}
-                      >
-                        <Trash2 className="size-3.5" />
-                      </button>
-                    </div>
-                  </div>
-                </div>
-              );
-            })}
+            {transactions.map((txn) => (
+              <TransactionRow
+                key={txn._id}
+                txn={txn}
+                linkedExpense={txn.exchangeExpenseId ? transactionMap.get(txn.exchangeExpenseId) : undefined}
+                numberClassName={numberClassName}
+                warmDialogAssets={warmDialogAssets}
+                preloadDialogs={preloadDialogs}
+                handleEditClick={handleEditClick}
+                onDelete={handleDeleteClick}
+              />
+            ))}
             {(nextCursor || listError) && (
               <div className="flex flex-wrap items-center justify-between gap-3 p-4">
                 {listError ? <p role="alert">{listError}</p> : (

@@ -40,3 +40,22 @@ test("offset choices respect splits, other refunds and the currently edited link
   assert.equal(getOffsettableExpenses(rows, { excludeExchangeId: "editing" })[1].remainingAmount, 300);
   assert.equal(getOffsettableExpenses(rows, { includeExpenseId: "meal" })[1].remainingAmount, 0);
 });
+
+test("analysis filters and spending use the same eligible expenses", () => {
+  const rows = [
+    { _id: "a", type: "expense", category: "Travel", paymentMethod: "cash", amount: 40, date: "2025-12-14" },
+    { _id: "b", type: "expense", category: "Food", paymentMethod: "bank", amount: 30, date: "2026-02-14" },
+    { _id: "c", type: "expense", category: "Food", paymentMethod: "cash", amount: 10, date: "invalid" },
+    { _id: "d", type: "expense", category: "[ignore]", paymentMethod: "splitwise", amount: 90, date: "2026-03-12" },
+    { _id: "e", type: "income", category: "Exchange", amount: 5, exchangeExpenseId: "b" },
+  ];
+  const prepared = exports.prepareExpenseAnalysis(rows);
+  assert.deepEqual([...prepared.monthOptions], ["2026-02", "2025-12"]);
+  assert.deepEqual([...prepared.categoryOptions], ["Food", "Travel"]);
+  assert.deepEqual([...prepared.paymentMethodOptions], ["cash", "bank"]);
+  assert.equal(prepared.analyzeExpenses({ monthKey: "2026-02" }).netExpenseTotal, 25);
+  assert.equal(prepared.analyzeExpenses({ paymentMethod: "cash" }).netExpenseTotal, 50);
+  assert.equal(exports.formatMonthKey("2026-02"), "February 2026");
+  assert.equal(exports.formatMonthKey("2025-12"), "December 2025");
+  assert.equal(exports.formatMonthKey("invalid"), "Unknown");
+});

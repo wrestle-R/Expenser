@@ -33,9 +33,7 @@ import { useStealthMode } from "@/context/StealthContext";
 import { cn } from "@/lib/utils";
 import {
   formatMonthKey,
-  getExpenseMonthOptions,
-  createNetExpenseAnalyzer,
-  isAnalysisExpense,
+  prepareExpenseAnalysis,
   type ExchangeAwareTransaction,
 } from "@/lib/transaction-analysis";
 
@@ -168,11 +166,12 @@ export default function AnalysisPage() {
 
     const prefetchedTransactions =
       consumePrefetchedAnalysisTransactions<Transaction>();
-    if (
-      prefetchedTransactions === null ||
-      prefetchedTransactions !== initialPrefetchedTransactions?.promise
-    ) {
-      setLoading(true);
+    // A cold visit is already loading. Invalidate only a previously
+    // displayed result that expired before the prefetch was consumed.
+    if (initialPrefetchedTransactions && prefetchedTransactions !== initialPrefetchedTransactions.promise) {
+      queueMicrotask(() => {
+        if (!signal.aborted && isAuthSessionGenerationCurrent(generation)) setLoading(true);
+      });
     }
     const txPromise =
       prefetchedTransactions ??
@@ -199,11 +198,10 @@ export default function AnalysisPage() {
       });
 
     const prefetchedReconcile = consumePrefetchedAnalysisReconcile();
-    if (
-      prefetchedReconcile === null ||
-      prefetchedReconcile !== initialPrefetchedReconcile?.promise
-    ) {
-      setBalanceStatus("loading");
+    if (initialPrefetchedReconcile && prefetchedReconcile !== initialPrefetchedReconcile.promise) {
+      queueMicrotask(() => {
+        if (!signal.aborted && isAuthSessionGenerationCurrent(generation)) setBalanceStatus("loading");
+      });
     }
     const reconcilePromise =
       prefetchedReconcile ??
@@ -230,25 +228,14 @@ export default function AnalysisPage() {
       });
 
     return () => controller.abort();
-  }, []);
+  }, [initialPrefetchedTransactions, initialPrefetchedReconcile]);
 
-  const { monthOptions, categoryOptions, paymentMethodOptions } = useMemo(() => {
-    const categories = new Set<string>();
-    const methods = new Set<string>();
-    for (const transaction of transactions) {
-      if (!isAnalysisExpense(transaction)) continue;
-      categories.add(transaction.category || "General");
-      methods.add(transaction.paymentMethod);
-    }
-    return {
-      monthOptions: getExpenseMonthOptions(transactions),
-      categoryOptions: Array.from(categories).sort((left, right) => left.localeCompare(right)),
-      paymentMethodOptions: Array.from(methods),
-    };
-  }, [transactions]);
+  const { monthOptions, categoryOptions, paymentMethodOptions, analyzeExpenses } = useMemo(
+    () => prepareExpenseAnalysis(transactions),
+    [transactions]
+  );
   const selectedMonth = monthOverride || monthOptions[0] || "";
 
-  const analyzeExpenses = useMemo(() => createNetExpenseAnalyzer(transactions), [transactions]);
   const analysis = useMemo(
     () =>
       analyzeExpenses({

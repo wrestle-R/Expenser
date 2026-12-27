@@ -152,33 +152,36 @@ export function getMonthKey(date?: string) {
   return `${parsed.getFullYear()}-${String(parsed.getMonth() + 1).padStart(2, "0")}`;
 }
 
+let monthFormatter: Intl.DateTimeFormat | undefined;
+
 export function formatMonthKey(monthKey: string) {
   if (!/^\d{4}-\d{2}$/.test(monthKey)) {
     return "Unknown";
   }
 
   const [year, month] = monthKey.split("-").map(Number);
-  return new Date(year, month - 1, 1).toLocaleDateString("en-IN", {
+  monthFormatter ??= new Intl.DateTimeFormat("en-IN", {
+    timeZone: "UTC",
     month: "long",
     year: "numeric",
   });
+  return monthFormatter.format(Date.UTC(year, month - 1, 1));
 }
 
 export function isAnalysisExpense(transaction: Pick<ExchangeAwareTransaction, "type" | "category">) {
   return transaction.type === "expense" && !isIgnoredCategory(transaction.category);
 }
 
-export function getExpenseMonthOptions(transactions: ExchangeAwareTransaction[]) {
-  const monthKeys = Array.from(
-    new Set(
-      transactions
-        .filter(isAnalysisExpense)
-        .map((transaction) => getMonthKey(transaction.date))
-        .filter((monthKey) => monthKey !== "unknown")
-    )
-  );
+function sortedMonths(keys: Iterable<string>) {
+  return [...keys].filter(key => key !== "unknown").sort((a, b) => b.localeCompare(a));
+}
 
-  return monthKeys.sort((left, right) => right.localeCompare(left));
+export function getExpenseMonthOptions(transactions: ExchangeAwareTransaction[]) {
+  const keys = new Set<string>();
+  for (const transaction of transactions) {
+    if (isAnalysisExpense(transaction)) keys.add(getMonthKey(transaction.date));
+  }
+  return sortedMonths(keys);
 }
 
 export interface AnalysisFilters {
@@ -188,7 +191,9 @@ export interface AnalysisFilters {
   search?: string | null;
 }
 
-export function createNetExpenseAnalyzer(transactions: ExchangeAwareTransaction[]) {
+export function prepareExpenseAnalysis(transactions: ExchangeAwareTransaction[]) {
+  const categories = new Set<string>();
+  const methods = new Set<string>();
   const allExpenses: AnalysisExpense[] = [];
   const byMonth = new Map<string, AnalysisExpense[]>();
   const exchangeTotals = new Map<string, number>();
@@ -196,6 +201,8 @@ export function createNetExpenseAnalyzer(transactions: ExchangeAwareTransaction[
   for (const transaction of transactions) {
     if (isAnalysisExpense(transaction)) {
       const category = transaction.category || "General";
+      categories.add(category);
+      if (transaction.paymentMethod) methods.add(transaction.paymentMethod);
       const expense = {
         id: transaction._id,
         category,
@@ -215,11 +222,21 @@ export function createNetExpenseAnalyzer(transactions: ExchangeAwareTransaction[
     }
   }
 
-  return (filters: AnalysisFilters = {}) => summarizeExpenses(
+  const analyzeExpenses = (filters: AnalysisFilters = {}) => summarizeExpenses(
     filters.monthKey ? byMonth.get(filters.monthKey) ?? [] : allExpenses,
     exchangeTotals,
     filters,
   );
+  return {
+    analyzeExpenses,
+    monthOptions: sortedMonths(byMonth.keys()),
+    categoryOptions: [...categories].sort((a, b) => a.localeCompare(b)),
+    paymentMethodOptions: [...methods],
+  };
+}
+
+export function createNetExpenseAnalyzer(transactions: ExchangeAwareTransaction[]) {
+  return prepareExpenseAnalysis(transactions).analyzeExpenses;
 }
 
 interface AnalysisExpense {

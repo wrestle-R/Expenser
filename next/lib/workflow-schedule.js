@@ -19,3 +19,17 @@ export function describeWorkflowSchedule(schedule) {
   if (!schedule) return '';
   return `${schedule.enabled ? '' : 'Paused · '}${schedule.days.length === 7 ? 'Every day' : schedule.days.map(day => WEEKDAYS[day]).join(', ')} · ${schedule.time} · ${schedule.timeZone}`;
 }
+
+// Cache only time-zone formatters, never the reminders or their timestamps.
+const reminderFormatters = new Map();
+
+export function formatReminderTime(scheduledAt, timeZone) {
+  const date = new Date(scheduledAt);
+  if (Number.isNaN(date.getTime())) return date.toString();
+  let formatter = reminderFormatters.get(timeZone);
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat('en-IN', { timeZone, hour: '2-digit', minute: '2-digit' });
+    if (reminderFormatters.size < 16) reminderFormatters.set(timeZone, formatter);
+  }
+  return formatter.format(date);
+}

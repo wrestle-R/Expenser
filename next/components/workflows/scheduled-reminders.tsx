@@ -3,6 +3,7 @@ import {useCallback,useEffect,useRef,useState} from 'react';
 import {Button} from '@/components/ui/button';
 import {Card} from '@/components/ui/card';
 import {useStealthMode} from '@/context/StealthContext';
+import {formatReminderTime} from '@/lib/workflow-schedule';
 import {clearDashboardDataPrefetch} from '@/lib/dashboard-data-prefetch';
 import {getAuthSessionGeneration,isAuthSessionGenerationCurrent,notifyAuthUnauthorized} from '@/lib/auth-session-cookie';
 type Event={workflowId:string;localDate:string;scheduledAt:string;timeZone:string;name:string;amount:number;type:string;status:'upcoming'|'recorded'|'skipped'};
@@ -45,5 +46,5 @@ export function ScheduledReminders({onChange}:{onChange:()=>void}) {
   }catch(e){if(isAuthSessionGenerationCurrent(generation))setError(e instanceof Error?e.message:'Could not update event');}finally{if(isAuthSessionGenerationCurrent(generation))setSaving(null);}
  };
  if(!events.length&&!error)return null;
- return <Card className="gap-3 p-5"><h2 className="font-semibold">Today’s scheduled workflows</h2>{error&&<p role="alert" className="text-sm text-destructive">{error}</p>}{events.map(event=><div key={event.workflowId} className="flex items-center justify-between gap-4 border-t pt-3"><div><p className="text-sm font-medium">{event.name} <span className={isStealthMode?'blur-sm select-none':''}>· ₹{Number(event.amount).toLocaleString('en-IN')}</span></p><p className="text-xs text-muted-foreground">{new Date(event.scheduledAt).toLocaleTimeString('en-IN',{timeZone:event.timeZone,hour:'2-digit',minute:'2-digit'})} · {event.timeZone} · {event.status==='recorded'?'Recorded':event.status==='skipped'?'Skipped today':'Will record automatically'}</p></div>{event.status!=='skipped'&&<Button size="sm" variant="outline" disabled={saving!==null} onClick={()=>void skip(event)}>{saving===event.workflowId?'Saving…':'Not today'}</Button>}</div>)}</Card>;
+ return <Card className="gap-3 p-5"><h2 className="font-semibold">Today’s scheduled workflows</h2>{error&&<p role="alert" className="text-sm text-destructive">{error}</p>}{events.map(event=><div key={event.workflowId} className="flex items-center justify-between gap-4 border-t pt-3"><div><p className="text-sm font-medium">{event.name} <span className={isStealthMode?'blur-sm select-none':''}>· ₹{Number(event.amount).toLocaleString('en-IN')}</span></p><p className="text-xs text-muted-foreground">{formatReminderTime(event.scheduledAt,event.timeZone)} · {event.timeZone} · {event.status==='recorded'?'Recorded':event.status==='skipped'?'Skipped today':'Will record automatically'}</p></div>{event.status!=='skipped'&&<Button size="sm" variant="outline" disabled={saving!==null} onClick={()=>void skip(event)}>{saving===event.workflowId?'Saving…':'Not today'}</Button>}</div>)}</Card>;
 }

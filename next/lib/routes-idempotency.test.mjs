@@ -74,6 +74,37 @@ test("concurrent duplicate POST requests recover in PostgreSQL", { skip: !availa
       const profile = financialRouteFixture(database, cipher, other, "user/profile");
       assert.equal((await (await profile("GET")).json()).profile.balances.cash, 20);
     });
+    await t.test("concurrent default setup preserves custom categories and edited colors", async () => {
+      const categories = financialRouteFixture(database, cipher, owner, "categories");
+      const save = async (name, color) => {
+        const response = await categories("POST", { name, type: "expense", color });
+        assert.equal(response.status, 201);
+        return (await response.json()).category;
+      };
+      const food = await save("Food", "#010203");
+      const custom = await save("Gym", "#123456");
+      const load = async () => {
+        const response = await categories("GET");
+        assert.equal(response.status, 200);
+        return (await response.json()).categories;
+      };
+      const [first, second] = await Promise.all([load(), load()]);
+      assert.deepEqual(first, second);
+      assert.deepEqual(await load(), first);
+      assert.equal(first.length, 11);
+      assert.deepEqual(first.find(row => row.name === "food"), food);
+      assert.deepEqual(first.find(row => row.name === "gym"), custom);
+      assert.equal(first.find(row => row.name === "salary").color, "#22c55e");
+      assert.ok(first.every(row => row.userId === owner));
+      const rows = await database`select name, color from user_categories where user_id = ${owner}`;
+      assert.equal(rows.length, 11);
+      assert.ok(rows.every(row => row.name === "" && row.color === "#6b7280"));
+      assert.equal((await categories("DELETE", undefined, "?id=" + food._id)).status, 200);
+      const restored = await load();
+      assert.equal(restored.length, 11);
+      assert.equal(restored.find(row => row.name === "food").color, "#f97316");
+      assert.deepEqual(restored.find(row => row.name === "gym"), custom);
+    });
     for (const [name, identity] of [
       ["transactions", { clientRequestId: "transaction-request" }],
       ["transactions", { importSource: "bank_sms", importSourceKey: "canonical:123" }],

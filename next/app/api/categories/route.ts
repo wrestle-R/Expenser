@@ -63,7 +63,7 @@ function parseColor(value: unknown) {
 }
 
 async function saveCategory(
-  db: typeof sql, key: Cipher, userId: string, type: TransactionType, name: string, color: string, overwrite: boolean,
+  db: typeof sql, key: Cipher, userId: string, type: TransactionType, name: string, color: string,
 ) {
   const lookup = key.lookup(userId, "category-name:" + type, name.toLowerCase());
   const [existing] = await db<UserCategoryRow[]>`
@@ -71,7 +71,6 @@ async function saveCategory(
     join user_categories category on category.user_id = encrypted.owner_id and category.id::text = encrypted.record_id
     where encrypted.owner_id = ${userId} and encrypted.record_kind = 'user_categories' and encrypted.category_lookup = ${lookup}
   `;
-  if (existing && !overwrite) return;
   const [metadata] = existing
     ? await db<UserCategoryRow[]>`
         update user_categories set updated_at = now() where id = ${existing.id} and user_id = ${userId} returning *
@@ -106,11 +105,21 @@ export async function GET(req: Request) {
     if (missingDefaults(rows).length) {
       rows = await financialWrite(userId, async (db, key) => {
         const current = await loadCategories(db, key, userId);
-        for (const { type, name, color } of missingDefaults(current)) {
-          const saved = await saveCategory(db, key, userId, type, name, color, false);
-          if (saved) current.push(saved);
-        }
-        return current;
+        const missing = missingDefaults(current);
+        if (!missing.length) return current;
+
+        // The owner lock covers the recheck and both writes. Match returned rows
+        // by ID because PostgreSQL need not return them in insertion order.
+        const defaults = new Map<string, typeof missing[number]>(
+          missing.map(category => [crypto.randomUUID(), category]),
+        );
+        const metadata = Array.from(defaults, ([id, { type }]) => ({ id, user_id: userId, type, name: "" }));
+        const inserted = await db<UserCategoryRow[]>`
+          insert into user_categories ${db(metadata)} returning *
+        `;
+        const added = inserted.map(row => ({ ...row, ...defaults.get(row.id)! }));
+        await storeFinancialRows(db, key, "user_categories", added);
+        return current.concat(added);
       });
     }
     const categories = rows.sort((left, right) => left.type.localeCompare(right.type) || left.name.localeCompare(right.name))
@@ -135,8 +144,7 @@ export async function POST(req: Request) {
     const name = sanitizeCategoryName(data.name);
     const color = parseColor(data.color);
 
-    const row = await financialWrite(userId, (db, key) => saveCategory(db, key, userId, type, name, color, true));
-    if (!row) throw new Error("Category unavailable");
+    const row = await financialWrite(userId, (db, key) => saveCategory(db, key, userId, type, name, color));
     return NextResponse.json({ category: mapUserCategoryRow(row) }, { status: 201 });
   } catch (error) {
     console.error("[API /categories POST] Error:", error instanceof Error ? error.name : "UnknownError");

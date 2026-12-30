@@ -18,6 +18,17 @@ const fontMono = IBM_Plex_Mono({
 });
 
 export const metadata: Metadata = {
+  openGraph: {
+    type: "website",
+    siteName: "Expenser",
+    images: [{
+      url: "https://expenser-rdp.vercel.app/share.png",
+      width: 1200,
+      height: 630,
+      alt: "Expenser · Expenses and balances",
+    }],
+  },
+  twitter: { card: "summary_large_image" },
   title: "Expenser - Manage Your Finances",
   description: "Track your expenses, manage your balances, and take control of your financial life.",
   icons: {
